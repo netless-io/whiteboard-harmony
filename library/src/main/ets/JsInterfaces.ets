@@ -1,3 +1,4 @@
+import { systemDateTime } from '@kit.BasicServicesKit';
 import { Logger } from './Logger';
 import {
   EventEntry,
@@ -10,6 +11,7 @@ import {
   toRoomPhase,
 } from './Types';
 import {
+  InitializationStateChangeEvent,
   ApplianceInitLoadingChangeEvent,
   BackgroundImageLoadEvent,
   WhiteboardCallbacks,
@@ -131,6 +133,13 @@ export class SdkJsInterface {
   throwError = (args: object): void => {
     Logger.info(`WhiteSDK throwError: ${args}`);
     this.whiteboardCallbacks?.throwError?.(args);
+  };
+  initializationStateChange = (args: object): void => {
+    const event = args as InitializationStateChangeEvent;
+    if (!event || event.schemaVersion !== 1 || !event.attemptId || !event.eventId || !event.clockDomain ||
+      !Number.isFinite(event.sourceEpochMs) || !Number.isFinite(event.sourceMonoMs)) return;
+    event.nativeReceivedMonoMs = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false);
+    this.notify(() => this.whiteboardCallbacks?.onInitializationStateChange?.(event));
   };
   logger = (args: object): void => {
     Logger.info(`WhiteSDK logger: ${args}`);

@@ -254,6 +254,8 @@ export class DsBridge {
       if (args.data && nameStr[0] !== '_dsb') {
         const envelope = args.data as ESObject as LifecycleEnvelope;
         if (!this.matches(envelope.scope) || this.invalid) return JSON.stringify(ret);
+        if (nameStr[0] === 'sdk' && nameStr[1] === 'initializationStateChange' &&
+          (!envelope.scope || envelope.scope.generation === 0 || (this.state !== 'joining' && this.state !== 'active'))) return JSON.stringify(ret);
         callbackScope = envelope.scope;
         if (nameStr[0] === 'sdk' && nameStr[1] === 'documentNavigating') {
           this.pageBegin(); return JSON.stringify(ret);

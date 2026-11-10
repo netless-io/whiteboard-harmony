@@ -41,6 +41,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     return mod.exports;
   }
   function requireModule(name) {
+    if (name === '@kit.BasicServicesKit') return { systemDateTime: { TimeType: {STARTUP: 0}, getUptime: () => 456.75 } };
     if (name === '@kit.ArkTS') return { util: { generateRandomUUID: randomUUID } };
     if (name === '@kit.ArkUI') return { ColorMetrics: {} };
     if (name === 'uuid') return { v4: randomUUID };
@@ -139,6 +140,27 @@ test('actual JSON replacement after Native leave deadline continues; late JS clo
  assert.equal(e.roomLogs.length,1);assert.equal(e.life.lifecycle.state,'active');assert.equal(e.native.state,'active');
  e.closeReplies[0]();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(e.native.state,'active');assert.equal(e.life.lifecycle.state,'active');
  e.native.destroy();return e;
+});
+test('initialization callback preserves real JSON, source clocks and App identity and rejects stale scopes', async () => {
+  const e = environment(); await e.join();
+  e.nativeCallbacks.setOnInitializationStateChange(value => e.callbacks.push(['initialization', plain(value)]));
+  const events = new e.sdkEvents.constructor(true, plain(e.native.scope));
+  const event = { schemaVersion: 1, attemptId: 'join-1', eventId: 'join-1:5', stage: 'slideInit', status: 'success',
+    source: 'slide', roomUUID: 'synthetic-room', sdkVersion: 'test', clockDomain: 'js:performance',
+    sourceEpochMs: 1790000000000.25, sourceMonoMs: 123.125, appId: 'slide-1', appGeneration: 2,
+    setupCause: 'rebuild', initialSnapshotId: 'snapshot-1' };
+  events.onInitializationStateChange(event);
+  assert.deepEqual(e.callbacks.at(-1), ['initialization', { ...event, nativeReceivedMonoMs: 456.75 }]);
+  const wire = e.wire.find(x => x.method === 'sdk.initializationStateChange');
+  assert.deepEqual(wire.args.data, { scope: plain(e.native.scope), value: event });
+  for (const scope of [{ ...plain(e.native.scope), generation: 0 }, { ...plain(e.native.scope), generation: 99 }, { documentId: 'stale', generation: 1 }]) {
+    e.scoped.scopedCall(scope)('sdk.initializationStateChange', event);
+  }
+  assert.equal(e.callbacks.length, 1);
+  e.nativeCallbacks.setOnInitializationStateChange(() => { throw Error('host observer'); });
+  assert.doesNotThrow(() => events.onInitializationStateChange(event));
+  await e.controller.disconnect(); events.onInitializationStateChange(event);
+  assert.equal(e.callbacks.length, 1); return e;
 });
 test('actual JSON preserves explicit false, nested options, enums, omission and native T0', async () => {
   const e = environment();

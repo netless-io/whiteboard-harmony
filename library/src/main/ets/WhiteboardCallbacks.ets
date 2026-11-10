@@ -35,7 +35,35 @@ export interface ApplianceInitLoadingChangeEvent {
   status: 'start' | 'success' | 'timeout' | 'error';
 }
 
+export interface InitializationStateChangeEvent {
+  schemaVersion: number;
+  stage: 'joinRoom' | 'windowManagerMount' | 'appliancePluginInit' | 'slideInit';
+  status: 'start' | 'success' | 'error' | 'timeout' | 'cancelled' | 'skipped';
+  attemptId: string;
+  eventId: string;
+  source: string;
+  clockDomain: string;
+  roomUUID: string;
+  sdkVersion: string;
+  sourceEpochMs: number;
+  sourceMonoMs: number;
+  nativeReceivedMonoMs?: number;
+  appId?: string;
+  setupCause?: string;
+  initialSnapshotId?: string;
+  reasonCode?: string;
+  appGeneration?: number;
+  page?: number;
+}
+
 export class WhiteboardCallbacks {
+  onInitializationStateChange?: (event: InitializationStateChangeEvent) => void;
+
+  setOnInitializationStateChange(callback: (event: InitializationStateChangeEvent) => void): WhiteboardCallbacks {
+    this.onInitializationStateChange = callback;
+    return this;
+  }
+
   /** Once per SDK batch; warn does not prevent normal room initialization. */
   onPreloadStateChange?: (result: WhitePreloadResult) => void;
   /** 动态 PPT 音视频播放通知；与 Android / iOS 一致，不传媒体标识或类型。 */
