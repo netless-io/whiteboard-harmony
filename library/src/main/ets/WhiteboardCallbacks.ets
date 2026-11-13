@@ -35,19 +35,15 @@ export interface ApplianceInitLoadingChangeEvent {
   status: 'start' | 'success' | 'timeout' | 'error';
 }
 
-export interface InitializationStateChangeEvent {
-  schemaVersion: number;
-  stage: 'joinRoom' | 'windowManagerMount' | 'appliancePluginInit' | 'slideInit';
-  status: 'start' | 'success' | 'error' | 'timeout' | 'cancelled' | 'skipped';
-  attemptId: string;
-  eventId: string;
-  source: string;
-  clockDomain: string;
+export interface RoomInitializationProgressEvent {
   roomUUID: string;
-  sdkVersion: string;
-  sourceEpochMs: number;
-  sourceMonoMs: number;
-  nativeReceivedMonoMs?: number;
+  stage: 'joinRoom' | 'windowManagerMount' | 'appliancePluginInit' | 'slideInit';
+  status: 'start' | 'success' | 'error';
+  /** Unix milliseconds at the source milestone. */
+  timestamp: number;
+  /** Milliseconds since Web T1 / Native dispatch T0, respectively. */
+  elapsedMs: number;
+  nativeElapsedMs: number;
   appId?: string;
   setupCause?: string;
   initialSnapshotId?: string;
@@ -57,10 +53,10 @@ export interface InitializationStateChangeEvent {
 }
 
 export class WhiteboardCallbacks {
-  onInitializationStateChange?: (event: InitializationStateChangeEvent) => void;
+  onRoomInitializationProgress?: (event: RoomInitializationProgressEvent) => void;
 
-  setOnInitializationStateChange(callback: (event: InitializationStateChangeEvent) => void): WhiteboardCallbacks {
-    this.onInitializationStateChange = callback;
+  setOnRoomInitializationProgress(callback: (event: RoomInitializationProgressEvent) => void): WhiteboardCallbacks {
+    this.onRoomInitializationProgress = callback;
     return this;
   }
 

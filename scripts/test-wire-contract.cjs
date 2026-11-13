@@ -48,6 +48,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     if (name === './Logger') return { Logger: { error() {}, info() {} } };
     if (name === './Lifecycle') return load('Lifecycle', sources.Lifecycle);
     if (name === '../bridge') return scoped;
+    if (name === './RoomInitializationTiming') return load('RoomInitializationTiming', fs.readFileSync(path.join(bridgeRoot, 'src/native/RoomInitializationTiming.ts'), 'utf8'));
     if (name === '@netless/webview-bridge') return load('transport', fs.readFileSync(path.join(bridgeRoot, 'node_modules/@netless/webview-bridge/src/bridge.ts'), 'utf8'));
     if (name.startsWith('./')) return load(name, fs.readFileSync(path.join(__dirname, '../library/src/main/ets', name.slice(2) + '.ets'), 'utf8'));
     throw new Error(`unexpected import ${name}`);
@@ -143,23 +144,26 @@ test('actual JSON replacement after Native leave deadline continues; late JS clo
 });
 test('initialization callback preserves real JSON, source clocks and App identity and rejects stale scopes', async () => {
   const e = environment(); await e.join();
-  e.nativeCallbacks.setOnInitializationStateChange(value => e.callbacks.push(['initialization', plain(value)]));
+  e.nativeCallbacks.setOnRoomInitializationProgress(value => e.callbacks.push(['initialization', plain(value)]));
   const events = new e.sdkEvents.constructor(true, plain(e.native.scope));
-  const event = { schemaVersion: 1, attemptId: 'join-1', eventId: 'join-1:5', stage: 'slideInit', status: 'success',
-    source: 'slide', roomUUID: 'synthetic-room', sdkVersion: 'test', clockDomain: 'js:performance',
-    sourceEpochMs: 1790000000000.25, sourceMonoMs: 123.125, appId: 'slide-1', appGeneration: 2,
+  const event = { stage: 'slideInit', status: 'success', roomUUID: 'synthetic-room',
+    timestamp: 1790000000000.25, elapsedMs: 123.125, nativeElapsedMs: 138.625, appId: 'slide-1', appGeneration: 2,
     setupCause: 'rebuild', initialSnapshotId: 'snapshot-1' };
-  events.onInitializationStateChange(event);
-  assert.deepEqual(e.callbacks.at(-1), ['initialization', { ...event, nativeReceivedMonoMs: 456.75 }]);
-  const wire = e.wire.find(x => x.method === 'sdk.initializationStateChange');
+  events.onRoomInitializationProgress(event);
+  assert.deepEqual(e.callbacks.at(-1), ['initialization', event]);
+  const wire = e.wire.find(x => x.method === 'sdk.roomInitializationProgress');
   assert.deepEqual(wire.args.data, { scope: plain(e.native.scope), value: event });
   for (const scope of [{ ...plain(e.native.scope), generation: 0 }, { ...plain(e.native.scope), generation: 99 }, { documentId: 'stale', generation: 1 }]) {
-    e.scoped.scopedCall(scope)('sdk.initializationStateChange', event);
+    e.scoped.scopedCall(scope)('sdk.roomInitializationProgress', event);
+  }
+  for (const invalid of [{...event,status:'skipped'}, {...event,status:'start',stage:'appliancePluginInit'},
+    {...event,elapsedMs:'123'}, {...event,nativeElapsedMs:undefined}, {...event,nativeElapsedMs:1}]) {
+    events.onRoomInitializationProgress(invalid);
   }
   assert.equal(e.callbacks.length, 1);
-  e.nativeCallbacks.setOnInitializationStateChange(() => { throw Error('host observer'); });
-  assert.doesNotThrow(() => events.onInitializationStateChange(event));
-  await e.controller.disconnect(); events.onInitializationStateChange(event);
+  e.nativeCallbacks.setOnRoomInitializationProgress(() => { throw Error('host observer'); });
+  assert.doesNotThrow(() => events.onRoomInitializationProgress(event));
+  await e.controller.disconnect(); events.onRoomInitializationProgress(event);
   assert.equal(e.callbacks.length, 1); return e;
 });
 test('actual JSON preserves explicit false, nested options, enums, omission and native T0', async () => {

@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { Whiteboard, WhiteboardCallbacks, WhiteboardController, WhiteboardSdkOptions,
   WhiteboardRoomOptions, WindowParams, WindowAppParam, WindowDocsEvent,
-  DispatchDocsEventResult, Region, Appliance, WhitePreloadResult, InitializationStateChangeEvent, PreparationInfo, SlideErrorType, VERSION } from '@shengwang/whiteboard';
+  DispatchDocsEventResult, Region, Appliance, WhitePreloadResult, RoomInitializationProgressEvent, PreparationInfo, SlideErrorType, VERSION } from '@shengwang/whiteboard';
 import { DsBridge } from '@shengwang/whiteboard/src/main/ets/DsBridge';
 
 // Example-only gate: mount the actual Whiteboard and capture its normal attachment,
@@ -107,9 +107,11 @@ struct ReleaseE2E {
   @State mounted: boolean = false;
   @StorageLink('ReleaseE2ECommand') @Watch('onCommand') command: string = '';
 
+  private initializationCount: number = 0;
+
   aboutToAppear(): void {
-    this.callbacks.onInitializationStateChange = (event: InitializationStateChangeEvent): void => {
-      this.record('initialization-' + event.eventId, 'initialization', JSON.stringify(event));
+    this.callbacks.onRoomInitializationProgress = (event: RoomInitializationProgressEvent): void => {
+      this.record('initialization-' + (++this.initializationCount), 'initialization', JSON.stringify(event));
     };
     this.callbacks.onPreloadStateChange = (result: WhitePreloadResult): void => {
       this.preloadCount++;

@@ -1,4 +1,3 @@
-import { systemDateTime } from '@kit.BasicServicesKit';
 import { Logger } from './Logger';
 import {
   EventEntry,
@@ -11,7 +10,7 @@ import {
   toRoomPhase,
 } from './Types';
 import {
-  InitializationStateChangeEvent,
+  RoomInitializationProgressEvent,
   ApplianceInitLoadingChangeEvent,
   BackgroundImageLoadEvent,
   WhiteboardCallbacks,
@@ -134,12 +133,16 @@ export class SdkJsInterface {
     Logger.info(`WhiteSDK throwError: ${args}`);
     this.whiteboardCallbacks?.throwError?.(args);
   };
-  initializationStateChange = (args: object): void => {
-    const event = args as InitializationStateChangeEvent;
-    if (!event || event.schemaVersion !== 1 || !event.attemptId || !event.eventId || !event.clockDomain ||
-      !Number.isFinite(event.sourceEpochMs) || !Number.isFinite(event.sourceMonoMs)) return;
-    event.nativeReceivedMonoMs = systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false);
-    this.notify(() => this.whiteboardCallbacks?.onInitializationStateChange?.(event));
+  roomInitializationProgress = (args: object): void => {
+    const event = args as RoomInitializationProgressEvent;
+    if (!event || typeof event.roomUUID !== 'string' || !event.roomUUID ||
+      !['joinRoom', 'windowManagerMount', 'appliancePluginInit', 'slideInit'].includes(event.stage) ||
+      !['start', 'success', 'error'].includes(event.status) ||
+      (event.status === 'start' && event.stage !== 'joinRoom') ||
+      typeof event.timestamp !== 'number' || typeof event.elapsedMs !== 'number' || typeof event.nativeElapsedMs !== 'number' ||
+      !Number.isFinite(event.timestamp) || !Number.isFinite(event.elapsedMs) || !Number.isFinite(event.nativeElapsedMs) ||
+      event.elapsedMs < 0 || event.nativeElapsedMs < event.elapsedMs) return;
+    this.notify(() => this.whiteboardCallbacks?.onRoomInitializationProgress?.(event));
   };
   logger = (args: object): void => {
     Logger.info(`WhiteSDK logger: ${args}`);
