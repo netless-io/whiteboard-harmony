@@ -1,5 +1,10 @@
 # 版本更新记录
 
+## Unreleased
+
+- 新增 Controller.getSlideVolume / requestSlideLog，提供音量查询、Slide 日志 UTF-8 追加导出及 Promise 成功/失败结果，支持超时和宿主生命周期清理。
+- onSlideError 与 Android/iOS 统一：未知错误类型为 UNKNOWN，缺失或无效索引为 -1，保留非负 32 位整数索引（包括 0）。
+
 ## [0.2.14] - 2026-11-12
 
 - 修复 getRoomState / entireScenes / 多窗口 API 的返回解析、错误透传及缺少 Bridge 时永久等待的问题。

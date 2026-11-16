@@ -798,7 +798,7 @@ export interface SlideListener {
   onSlideResourceMaxRetries?(url: string, message: string, jsStack?: string): void;
 
   /**
-   * Slide 加载错误回调。
+   * Slide 加载错误回调。未知类型为 UNKNOWN；slideIndex 保留底层 0，缺失或无效时为 -1。
    */
   onSlideError?(type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number): void;
 

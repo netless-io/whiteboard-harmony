@@ -42,7 +42,15 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
   }
   function requireModule(name) {
     if (name === '@kit.BasicServicesKit') return { systemDateTime: { TimeType: {STARTUP: 0}, getUptime: () => 456.75 } };
-    if (name === '@kit.ArkTS') return { util: { generateRandomUUID: randomUUID } };
+    if (name === '@kit.ArkTS') return { util: { generateRandomUUID: randomUUID, TextEncoder: class {
+      encodeInto(input) { return new (require('node:util').TextEncoder)().encode(input); }
+    } } };
+    if (name === '@kit.CoreFileKit') return { fileIo: {
+      OpenMode: { CREATE: fs.constants.O_CREAT, READ_WRITE: fs.constants.O_RDWR, APPEND: fs.constants.O_APPEND },
+      openSync(file, flags) { return { fd: fs.openSync(file, flags, 0o600) }; },
+      writeSync(fd, buffer) { return fs.writeSync(fd, require('node:buffer').Buffer.from(buffer)); },
+      closeSync(file) { fs.closeSync(typeof file === 'number' ? file : file.fd); },
+    } };
     if (name === '@kit.ArkUI') return { ColorMetrics: {} };
     if (name === 'uuid') return { v4: randomUUID };
     if (name === './Logger') return { Logger: { error() {}, info() {} } };
@@ -61,7 +69,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     } else {
       wire.push({ direction: 'Native->Bridge', script: code });
     }
-    return vm.runInContext(code, context);
+    return Promise.resolve(vm.runInContext(code, context));
   } });
   context.window._dsbridge = { call(method, args) {
     wire.push({ direction: 'Bridge->Native', method, args: JSON.parse(args) });
@@ -124,7 +132,10 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     return input;
   }
   return { native, controller, join, wire, received, callbacks, nativeCallbacks, sdkInterface, sdkEvents,
-    scoped, life, context, joinReplies, roomLogs, closeReplies, timeoutLeave() { for(const timer of [...timers]) if(timer.delay===20000) {timers.delete(timer);timer.fn();} }, get closeCount() { return closeCount; } };
+    scoped, life, context, joinReplies, roomLogs, closeReplies,
+    expireTimers(delay) { for (const timer of [...timers]) if (timer.delay === delay) { timers.delete(timer); timer.fn(); } },
+    get pendingTimers() { return timers.size; },
+    timeoutLeave() { for(const timer of [...timers]) if(timer.delay===20000) {timers.delete(timer);timer.fn();} }, get closeCount() { return closeCount; } };
 }
 const tests = [];
 const test = (name, run) => tests.push({ name, run });

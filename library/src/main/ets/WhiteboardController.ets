@@ -1059,6 +1059,18 @@ export class WhiteboardController {
     });
   }
 
+  /** 查询 Slide 全局音量（0..1）。需已入房；默认 15000ms 超时。 */
+  getSlideVolume(timeoutMs: number = 15000): Promise<number> {
+    if (!this.whiteboard) return Promise.reject(new Error('Whiteboard is not attached'));
+    return this.whiteboard.getSlideVolume(timeoutMs);
+  }
+
+  /** 导出 Slide 引擎日志，按分片顺序追加到沙箱文件；成功返回 true，失败 reject。 */
+  requestSlideLog(path: string, timeoutMs: number = 15000): Promise<boolean> {
+    if (!this.whiteboard) return Promise.reject(new Error('Whiteboard is not attached'));
+    return this.whiteboard.requestSlideLog(path, timeoutMs);
+  }
+
   /**
    * 获取 WebView 内本地日志状态。
    */

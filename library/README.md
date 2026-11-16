@@ -150,7 +150,7 @@ const options: WhiteboardOptions = {
 
 | Harmony 回调 | 语义与参数 |
 | --- | --- |
-| `onSlideError(type, message, slideId, slideIndex)` | 通用渲染错误；包括 RESOURCE_ERROR、RUNTIME_ERROR、RUNTIME_WARN、CANVAS_CRASH，未知类型映射为 UNKNOWN。slideIndex 保留底层值，-1 表示未提供；不要当作从 1 开始的页面回调。 |
+| `onSlideError(type, message, slideId, slideIndex)` | 通用渲染错误；包括 RESOURCE_ERROR、RUNTIME_ERROR、RUNTIME_WARN、CANVAS_CRASH，未知类型映射为 UNKNOWN。slideIndex 保留非负 32 位整数（包括 0），缺失或无效时为 -1；不要当作从 1 开始的页面回调。 |
 | `onSlideResourceMaxRetries(url, message, jsStack?)` | 指定资源加载失败且重试耗尽；前两个参数对齐 Android，额外保留 iOS NSError 中的 JS 堆栈。它与 onSlideError 是独立通知。 |
 | `slideOpenUrl(url)` | 用户点击 Slide 链接，通知宿主处理。 |
 | `slideUrlInterrupter(url, complete)` | 异步替换资源 URL，仅在 enableSlideInterrupterAPI=true 时启用；未设置处理器时返回原 URL。每次只采用首次 complete 的结果；处理器抛出异常时返回原 URL。 |
@@ -165,6 +165,22 @@ URL 拦截优先调用直接设置的 `slideUrlInterrupter`，避免两个处理
 `debug`、`forceCanvas`、`bgColor`、`invisibleBehavior`，以及既有的缩放、帧率和导航配置。
 隐藏行为可使用导出的 `SlideInvisibleBehavior.Frozen` / `Pause`。未传字段继续使用内嵌
 Bridge / app-slide 的默认值；显式 false 和 0 会原样传递。资源重试次数不使用背景图的 -1 无限重试约定。
+
+### Slide 音量查询与日志导出
+
+已入房后，通过 Controller 获取异步结果：
+
+```typescript
+const volume: number = await controller.getSlideVolume(); // 0..1
+// filesDir 来自宿主 UIAbilityContext.filesDir；父目录必须存在。
+const success: boolean = await controller.requestSlideLog(`${filesDir}/slide.log`);
+```
+
+- `getSlideVolume(timeoutMs: number = 15000): Promise<number>`：读取 Slide 协议的全局音量；并行查询共享同一个在途请求。
+- `requestSlideLog(path: string, timeoutMs: number = 15000): Promise<boolean>`：按 sessionId 收集 Slide 引擎日志，去重并按分片索引排序后，以 UTF-8 追加到指定沙箱文件；不存在的文件会创建，成功返回 true。
+- 文件打开/写入/关闭错误、无效响应、超时均 reject；离房、卸载、宿主替换或销毁会取消在途请求并关闭日志文件。不同文件可并行导出，同一文件在导出期间再次请求会返回 `SlideLogPathBusy`。
+- 该日志导出沿用 Slide 的 `@slide/_request_log_` 协议，与 `collectLocalLogs()` 的 WebView 本地日志不同；通用 `onMessage` 仍可收到原始报告消息。
+- 旧 Slide 音量响应没有 requestId。查询取消或超时后，收到并丢弃旧响应前，再次查询会 reject `SlideVolumeResponsePending`；新 Web 文档会重置该状态，以避免迟到响应被当成新查询结果。
 
 ### **更改读写模式**
 

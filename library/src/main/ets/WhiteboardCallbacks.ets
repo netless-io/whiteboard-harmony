@@ -82,7 +82,7 @@ export class WhiteboardCallbacks {
 
   /** 可选 Slide 监听器；通知事件也会分发给直接回调；URL 拦截优先使用直接回调。 */
   slideListener?: SlideListener;
-  /** Slide 渲染错误。slideIndex 保留底层索引，-1 表示未提供。 */
+  /** Slide 渲染错误。未知类型为 UNKNOWN；保留非负 32 位整数索引，缺失或无效时为 -1。 */
   onSlideError?: (type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number) => void;
   /** Slide 资源加载重试耗尽；与通用 onSlideError 分开通知。 */
   onSlideResourceMaxRetries?: (url: string, message: string, jsStack?: string) => void;

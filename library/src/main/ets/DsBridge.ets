@@ -2,6 +2,7 @@ import { Logger } from './Logger';
 import { RoomOptions, SdkOptions, PreparationInfo } from './WhiteboardOptions';
 import { util } from '@kit.ArkTS';
 import { WhitePreloadResult } from './WhiteboardCallbacks';
+import { SlideDiagnostics, SlideDiagnosticRequest } from './SlideDiagnostics';
 
 interface NativeJoinRoomOptions extends RoomOptions {
   __nativeTags?: Record<string, string>;
@@ -67,11 +68,13 @@ export class DsBridge {
   private preloadEpoch: number = 0;
   private preloadObserved: boolean = false;
   private preloadDelivered: boolean = false;
+  private slideDiagnostics?: SlideDiagnostics;
 
   setDocumentRecovery(action: () => void): void { this.recoverDocument = action; }
   private recoverNavigation(): void {
     if (!this.navigationInvalid || this.destroyed) return;
     this.navigationInvalid = false; this.invalid = false;
+    this.slideDiagnostics?.reset();
     if (this.identity && DsBridge.owners.get(this.identity) === this) DsBridge.owners.delete(this.identity);
     this.identity = undefined;
     this.scope.documentId = ''; this.scope.generation++;
@@ -221,6 +224,26 @@ export class DsBridge {
     Logger.error(`${DsBridge.LOG_TAG} DEBUG ERR MSG:\n${error.replace(/'/g, "\\'")}`);
   }
 
+  private diagnostics(): SlideDiagnostics {
+    if (!this.slideDiagnostics) {
+      this.slideDiagnostics = new SlideDiagnostics((request: SlideDiagnosticRequest): Promise<void> => {
+        if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+        return this.webView.runJavaScript(`window.postMessage(${JSON.stringify(request)}, '*');`).then((): void => {});
+      });
+    }
+    return this.slideDiagnostics;
+  }
+
+  getSlideVolume(timeoutMs: number): Promise<number> {
+    if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+    return this.diagnostics().getSlideVolume(timeoutMs);
+  }
+
+  requestSlideLog(path: string, timeoutMs: number): Promise<boolean> {
+    if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+    return this.diagnostics().requestSlideLog(path, timeoutMs);
+  }
+
   // JSSdk call native entry
   public call(methodName: string, argStr: string): string {
     class Args {
@@ -266,6 +289,7 @@ export class DsBridge {
           return JSON.stringify(ret);
         }
         arg = envelope.value;
+        if (nameStr[0] === 'sdk' && nameStr[1] === 'postMessage') this.slideDiagnostics?.onMessage(arg);
       } else if (args.data) {
         arg = args.data;
       }
@@ -504,6 +528,7 @@ export class DsBridge {
 
   /** Cancel admissions even before their replacement microtask has run. */
   cancelPendingJoins(): void {
+    this.slideDiagnostics?.cancel(new Error('Cancelled'));
     this.admissionEpoch++;
     if (this.replacement) this.cancelReplacement(this.replacement);
   }
@@ -515,6 +540,7 @@ export class DsBridge {
     });
   }
   private closeRoom(handler: Callback<object>): void {
+    this.slideDiagnostics?.cancel(new Error('Cancelled'));
     if (this.destroyed) { handler('{}' as ESObject); return; }
     if (this.invalid) { handler(this.error('HostInvalid')); return; }
     if (this.closeResult !== undefined) { handler(this.closeResult); return; }
@@ -557,6 +583,7 @@ export class DsBridge {
   invalidate(): void {
     if (this.invalid) return;
     this.invalid = true; this.state = 'blocked'; this.ready = [];
+    this.slideDiagnostics?.cancel(new Error('HostInvalid'));
     this.cancelJoinDeadline();
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
     this.leaveDeadline = undefined;

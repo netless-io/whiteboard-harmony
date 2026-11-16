@@ -202,6 +202,7 @@ export class SdkJsInterface {
       const errorMsg: string = typeof jsonObject.errorMsg === 'string' ? jsonObject.errorMsg : '';
       const slideId: string = typeof jsonObject.slideId === 'string' ? jsonObject.slideId : '';
       const slideIndex: number = typeof jsonObject.slideIndex === 'number' && Number.isInteger(jsonObject.slideIndex)
+        && jsonObject.slideIndex >= 0 && jsonObject.slideIndex <= 2147483647
         ? jsonObject.slideIndex : -1;
       this.notify(() => this.getSlideListener()?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));
       this.notify(() => this.whiteboardCallbacks?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));
