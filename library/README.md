@@ -327,3 +327,30 @@ const state: UnifiedPageState = await whiteboardController.getPageState({ target
 ## 许可
 
 该仓库使用 [MIT](./LICENSE) 许可协议。
+
+
+### Slide 扩展配置与 Native 音频代理（Unreleased 源码）
+
+`SlideAppOptions` 现包含 34 项纯 JSON 配置。新增 `resize`、`disableClickDebounce`、`enableTracking`、`enableAutoForward`、`antialias`、`autoFPS`、`autoResolution`、`enableNvidiaDetect`、`enableWebAudio`、`useLocalCache`、`skipActionWhenFrozen`、`justSildeReadonly`、`enableHotKey`、`transitionResolutionLevel`、`localGifMaxCompressedBytes`、`localGifMaxWorkingSetBytes`、`resourceTimeout`、`setupReadyTimeout`、`fixedFrameSize`。保留上游 `justSildeReadonly` 的拼写。
+
+```typescript
+slideAppOptions: {
+  antialias: false,
+  transitionResolutionLevel: 0,
+  resourceTimeout: 15000,
+  setupReadyTimeout: 0,
+  fixedFrameSize: { width: 1280, height: 720 }
+}
+```
+
+可选字段不设置时沿用上游默认。等级为整数 0..4；GIF 大小为 1..9007199254740991 bytes；resourceTimeout 为 1..2147483647 ms；setupReadyTimeout 为 0..2147483647 ms，0 为立即阈值，lazy host 仍等待真实就绪；fixedFrameSize 的宽高为正有限数，单位为 CSS px。
+
+Controller 新增 `setSlideListener(listener?)`、`updateSlideVolume(volume)`、`recoverSlide(slideId, slideIndex?)`。监听器可在挂载前设置，也可运行时替换/清除；直接回调独立保留。音量为 0..1；恢复索引从 0 开始，省略时重载当前页；后两项 Promise 表示当前房间派发成功，不是渲染/播放完成通知。
+
+在 SDK 准备前，通过 `callbacks.setAudioEffectBridge(backend)` 配置导出的 `SlideAudioEffectBridge`（15 个音效方法），或 `setAudioMixerBridge(backend)` 配置 `SlideAudioMixerBridge`（5 个旧混音方法）。`setOnPcmDataUpdate(callback)` 对齐 iOS 已有的 PCM16 回调。优先级为 PCM > 音效 > 混音；模式在 SDK 创建时确定。代理对象和函数留在 Native，不放到 slideAppOptions 中。
+
+音效方法支持 number/Promise<number>，异常、无效数值或 15 秒超时返回 -1。宿主实际 RTC SDK 的状态通过 Controller 的 `setEffectFinished(soundId)`、`setEffectSoundId(soundId,state)`、`setEffectDurationUpdate(filePath,duration)`、`setMediaState(state,errorCode)` 回传。音效状态为 810/811/813/814，旧混音为 710/711/713/714；位置和时长沿用 RTC 毫秒单位。宿主负责调用真实 RTC SDK，并在离房时停止旧音频。旧协议是 WebView/房间级，未扩展为按窗口的自定义音频 factory。
+
+当前仓库内嵌 app-slide 仍为 0.2.109。PR #83 的八项映射需要含该 PR 的正式上游包及新 Bridge 资源；新的音频跨房间注册修复也需新 Bridge 资源。以上为未发布源码接口，本轮尚未完成设备运行验证。
+
+离线回归：`node scripts/test-slide-native-parity.cjs`，使用真实 Native/Bridge JSON 协议与 fake RTC 后端；不代表真实音频播放验收。

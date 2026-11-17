@@ -13,6 +13,14 @@ const pinned = name => revision ? execFileSync('git', ['show', `${revision}:src/
 const sources = Object.fromEntries(['index', 'Lifecycle', 'SDK', 'Room'].map(name => [name, pinned(name)]));
 const compile = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
 const plain = value => JSON.parse(JSON.stringify(value));
+function optionImports(name) {
+  assert.equal(name, './SlideAppOptions');
+  const mod = { exports: {} };
+  vm.runInNewContext(compile(fs.readFileSync(path.join(__dirname, '../library/src/main/ets/SlideAppOptions.ets'), 'utf8')),
+    { module: mod, exports: mod.exports, require: optionImports });
+  return mod.exports;
+}
+
 function member(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   let found;
@@ -204,7 +212,7 @@ test('SDK region survives actual JSON transport; Room region remains an explicit
   const e = environment();
   const buildersSource = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const module = { exports: {} };
-  vm.runInNewContext(compile(buildersSource), { module, exports: module.exports });
+  vm.runInNewContext(compile(buildersSource), { module, exports: module.exports, require: optionImports });
   const sdkOptions = module.exports.buildSdkOptions({ appIdentifier: 'synthetic-app', region: 'sg' });
   const absent = plain(module.exports.buildSdkOptions({ appIdentifier: 'synthetic-app' }));
   assert.ok(!Object.hasOwn(absent, 'region'), 'omitted region must retain the Web SDK default');
@@ -220,7 +228,7 @@ test('apiHosts keeps omission and copies the host array through actual Native JS
   const e = environment();
   const source = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const mod = { exports: {} };
-  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports });
+  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports, require: optionImports });
   const absent = plain(mod.exports.buildSdkOptions({ appIdentifier: 'synthetic-app' }));
   assert.ok(!Object.hasOwn(absent, 'apiHosts'));
   const hosts = ['api.netless.group'];
@@ -235,7 +243,7 @@ test('model preload opt-in preserves omission/false/true across Native JSON', as
   const e = environment();
   const source = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const mod = { exports: {} };
-  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports });
+  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports, require: optionImports });
   for (const enabled of [undefined, false, true]) {
     const options = mod.exports.buildSdkOptions({ appIdentifier: 'synthetic-app', enableModelPreload: enabled });
     const payload = plain(options);
@@ -251,7 +259,7 @@ test('App preload list preserves omission, empty selection and exact kind names 
   const e = environment();
   const source = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const mod = { exports: {} };
-  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports });
+  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports, require: optionImports });
   for (const kinds of [undefined, [], ['Slide', 'Presentation'], ['DocsViewer', 'MediaPlayer']]) {
     const input = { appIdentifier: 'synthetic-app', preloadBuiltinApps: kinds };
     const options = mod.exports.buildSdkOptions(input);
@@ -420,7 +428,7 @@ test('Slide showRenderError defaults false in actual JSON and preserves explicit
     e = environment();
     const original = JSON.stringify(input);
     const buildersSource = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
-    const mod = { exports: {} }; vm.runInNewContext(compile(buildersSource), { module: mod, exports: mod.exports });
+    const mod = { exports: {} }; vm.runInNewContext(compile(buildersSource), { module: mod, exports: mod.exports, require: optionImports });
     const options = mod.exports.buildSdkOptions({ appIdentifier: 'synthetic-app', slideAppOptions: input });
     e.controller.configureSdk(options, () => {}); await e.controller.prepareCompletion();
     const actual = e.received.find(x => x.method === 'newWhiteSdk').args[0].slideAppOptions;
@@ -515,7 +523,7 @@ process.on('beforeExit', () => {
 
 (async () => {
  const module = {exports:{}};
- vm.runInNewContext(compile(fs.readFileSync(path.join(__dirname,'../library/src/main/ets/WhiteboardJoinOptions.ets'),'utf8')), {module,exports:module.exports,require:()=>({}),JSON});
+ vm.runInNewContext(compile(fs.readFileSync(path.join(__dirname,'../library/src/main/ets/WhiteboardJoinOptions.ets'),'utf8')), {module,exports:module.exports,require:optionImports,JSON});
  for(const enabled of [undefined,false,true]) {
   const options=module.exports.buildSdkOptions({appIdentifier:'synthetic-app',enableAppliancePlugin:true,enablePreLoadAppliancePlugin:enabled});
   const payload=plain(options);assert.equal(Object.hasOwn(payload,'enablePreLoadAppliancePlugin'),enabled!==undefined);

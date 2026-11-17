@@ -1,6 +1,7 @@
 import { DsBridge } from './DsBridge';
 import { buildRoomOptions } from './WhiteboardJoinOptions';
 import {
+  SlideListener,
   AnimationMode,
   Appliance,
   BroadcastState,
@@ -54,9 +55,16 @@ export class WhiteboardController {
   private attachEpoch: number = 0
   private joinCancels: ((reason: Error) => void)[] = []
 
-  configureSdk(options: SdkOptions, roomReady: (writable: boolean) => void): void {
+  private slideListenerBinder?: (listener?: SlideListener) => void;
+  private slideListener?: SlideListener;
+  private slideListenerWasSet: boolean = false;
+
+  configureSdk(options: SdkOptions, roomReady: (writable: boolean) => void,
+    bindSlideListener?: (listener?: SlideListener) => void): void {
     this.sdkOptions = JSON.parse(JSON.stringify(options)) as SdkOptions;
     this.roomReady = roomReady;
+    this.slideListenerBinder = bindSlideListener;
+    if (this.slideListenerWasSet) bindSlideListener?.(this.slideListener);
   }
   private attached(timeoutMs: number, registerCancel?: (cancel: (reason: Error) => void) => void): Promise<DsBridge> {
     return new Promise<DsBridge>((resolve, reject) => {
@@ -199,6 +207,7 @@ export class WhiteboardController {
       this.cancelPendingJoins();
       whiteboard.cancelPendingJoins();
       this.cancelPreparation();
+      this.slideListenerBinder = undefined;
       this.whiteboard = undefined
     }
   }
@@ -1057,6 +1066,55 @@ export class WhiteboardController {
         }
       });
     });
+  }
+
+  /** Replace or clear the listener, including before attachment. Direct callbacks remain independent. */
+  setSlideListener(listener?: SlideListener): void {
+    this.slideListenerWasSet = true;
+    this.slideListener = listener;
+    this.slideListenerBinder?.(listener);
+  }
+
+  /** Set global Slide volume (0..1). Resolves after dispatch, not an audio playback ACK. */
+  updateSlideVolume(volume: number): Promise<void> {
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1) return Promise.reject(new Error('InvalidSlideVolume'));
+    if (!this.whiteboard) return Promise.reject(new Error('Whiteboard is not attached'));
+    return this.whiteboard.postSlideMessage({ type: '@slide/_update_volume_', volume: volume });
+  }
+
+  /** Omit the zero-based index to reload the current page; otherwise render the specified page. */
+  recoverSlide(slideId: string, slideIndex?: number): Promise<void> {
+    if (!slideId || (slideIndex !== undefined && (!Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex > 2147483647))) {
+      return Promise.reject(new Error('InvalidSlideRecovery'));
+    }
+    if (!this.whiteboard) return Promise.reject(new Error('Whiteboard is not attached'));
+    return this.whiteboard.postSlideMessage({ type: '@slide/_recover_', slideId: slideId,
+      recoverBy: slideIndex === undefined ? 'reloadCurrentPage' : 'renderOtherPage',
+      payload: slideIndex === undefined ? undefined : { slideIndex: slideIndex } });
+  }
+
+  private notifySlideRtc(method: string, args: ESObject[], effects: boolean): void {
+    const options = this.sdkOptions;
+    const enabled: boolean = options !== undefined && options.enablePcmDataCallback !== true &&
+      (effects ? options.enableRtcAudioEffectIntercept === true :
+        options.enableRtcIntercept === true && options.enableRtcAudioEffectIntercept !== true);
+    if (!enabled) throw new Error('SlideAudioBridgeNotEnabled');
+    if (!this.whiteboard) throw new Error('Whiteboard is not attached');
+    this.whiteboard.callHandler(method, args);
+  }
+
+  /** Forward the RTC backend's sound completion notification (Android/iOS setEffectFinished). */
+  setEffectFinished(soundId: number): void { this.notifySlideRtc('rtc.setEffectFinished', [soundId], true); }
+  /** RTC effect states: 810 playing, 811 paused, 813 stopped, 814 failed. */
+  setEffectSoundId(soundId: number, state: number): void {
+    this.notifySlideRtc('rtc.audioEffectCallback', [soundId, state], true);
+  }
+  setEffectDurationUpdate(filePath: string, duration: number): void {
+    this.notifySlideRtc('rtc.effectDurationCallback', [filePath, duration], true);
+  }
+  /** Legacy mixing states: 710 playing, 711 paused, 713 stopped, 714 failed. */
+  setMediaState(state: number, errorCode: number): void {
+    this.notifySlideRtc('rtc.callback', [state, errorCode], false);
   }
 
   /** 查询 Slide 全局音量（0..1）。需已入房；默认 15000ms 超时。 */

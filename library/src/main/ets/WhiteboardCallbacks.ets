@@ -1,3 +1,4 @@
+import { SlideAudioEffectBridge, SlideAudioMixerBridge } from './SlideAudioBridge';
 import {
   EventEntry,
   RoomDisconnectError,
@@ -53,6 +54,10 @@ export interface RoomInitializationProgressEvent {
 }
 
 export class WhiteboardCallbacks {
+  /** Configure before SDK preparation. PCM > effects > legacy mixing, as on Android/iOS. */
+  audioEffectBridge?: SlideAudioEffectBridge;
+  audioMixerBridge?: SlideAudioMixerBridge;
+  onPcmDataUpdate?: (samples: number[]) => void;
   onRoomInitializationProgress?: (event: RoomInitializationProgressEvent) => void;
 
   setOnRoomInitializationProgress(callback: (event: RoomInitializationProgressEvent) => void): WhiteboardCallbacks {
@@ -205,6 +210,20 @@ export class WhiteboardCallbacks {
     callback: (appId: string, page: number, pageCount: number) => void,
   ): WhiteboardCallbacks {
     this.onSlidePageStateChanged = callback;
+    return this;
+  }
+
+  /** Configure before SDK preparation. PCM takes priority over effects, then legacy mixing. */
+  setAudioEffectBridge(bridge?: SlideAudioEffectBridge): WhiteboardCallbacks {
+    this.audioEffectBridge = bridge;
+    return this;
+  }
+  setAudioMixerBridge(bridge?: SlideAudioMixerBridge): WhiteboardCallbacks {
+    this.audioMixerBridge = bridge;
+    return this;
+  }
+  setOnPcmDataUpdate(callback?: (samples: number[]) => void): WhiteboardCallbacks {
+    this.onPcmDataUpdate = callback;
     return this;
   }
 

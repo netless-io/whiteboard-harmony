@@ -7,12 +7,18 @@ export type DynamicConfigOptions = Record<string, string>;
 export type SlideSyncEventQueuePolicy = 'fifo' | 'latest-pending-render';
 export type SlideNavigationButtonMode = 'page' | 'step';
 
+/** Fixed Slide frame in Web CSS pixels, not vp. */
+export interface SlideFixedFrameSize {
+  width: number;
+  height: number;
+}
+
 export interface SlideAppOptions {
   /** 是否开启 Slide 课件媒体音量共享，默认 false。 */
   enableSharedMediaVolume?: boolean;
   /** 显示 Slide 渲染错误提示。默认 false，与 Android / iOS 一致。 */
   showRenderError?: boolean;
-  /** 显示 Slide 调试控制面板，默认 false。 */
+  /** 开启 Slide 调试日志，默认 false。 */
   debug?: boolean;
   /** 最大资源重试次数，默认 3；0 表示不重试。 */
   resourceMaxRetries?: number;
@@ -38,6 +44,44 @@ export interface SlideAppOptions {
   syncEventQueuePolicy?: SlideSyncEventQueuePolicy;
   /** 底部前后导航按钮按页或按动画步骤切换；未设置时按页切换。 */
   navigationButtonMode?: SlideNavigationButtonMode;
+  /** 缩放时同步调整分辨率，未设置沿用 Slide 默认 false。 */
+  resize?: boolean;
+  /** 关闭 300ms 点击防抖，默认 false。 */
+  disableClickDebounce?: boolean;
+  /** Slide 内置日志追踪，默认 false；不同于 Native 本地日志。 */
+  enableTracking?: boolean;
+  /** 按 PPT 自动换片时间推进，默认 false。 */
+  enableAutoForward?: boolean;
+  /** 抗锯齿，默认 true。 */
+  antialias?: boolean;
+  /** 自动降低 FPS，默认 true。 */
+  autoFPS?: boolean;
+  /** 自动调整分辨率，默认 true。 */
+  autoResolution?: boolean;
+  /** 旧版 NVIDIA 兼容选项，默认 false，上游已废弃。 */
+  enableNvidiaDetect?: boolean;
+  /** Slide 音频播放选项，默认 true。 */
+  enableWebAudio?: boolean;
+  /** WebView IndexedDB 资源缓存，默认 true。 */
+  useLocalCache?: boolean;
+  /** 冻结时跳过动作，默认 true。 */
+  skipActionWhenFrozen?: boolean;
+  /** 仅 Slide 内容只读，默认 false；保留上游参数拼写。 */
+  justSildeReadonly?: boolean;
+  /** 方向键导航，默认 true。 */
+  enableHotKey?: boolean;
+  /** 切页截图分辨率等级，0~4。 取值 0…4。 */
+  transitionResolutionLevel?: number;
+  /** 单 GIF 压缩数据大小上限（bytes），默认 64 MiB。 取值 1…9007199254740991。 */
+  localGifMaxCompressedBytes?: number;
+  /** 单缓存页 GIF 估算工作集（bytes），非桌面默认 192 MiB。 取值 1…9007199254740991。 */
+  localGifMaxWorkingSetBytes?: number;
+  /** 单次资源加载超时（ms），默认 15000。 取值 1…2147483647。 */
+  resourceTimeout?: number;
+  /** 首屏等待阈值（ms），默认 5000；0 为立即触发阈值，lazy host 仍等真实就绪。 取值 0…2147483647。 */
+  setupReadyTimeout?: number;
+  /** 固定渲染尺寸（CSS px）；未设随容器。 */
+  fixedFrameSize?: SlideFixedFrameSize;
 }
 
 export interface LocalLogOptions {
@@ -230,6 +274,10 @@ export interface PreparationInfo {
 }
 
 export interface SdkOptions {
+  /** Derived from Native callbacks; never serialize the callback objects themselves. */
+  enableRtcIntercept?: boolean;
+  enableRtcAudioEffectIntercept?: boolean;
+  enablePcmDataCallback?: boolean;
   dynamicConfig?: DynamicConfigOptions;
   enableModelPreload?: boolean;
   preloadBuiltinApps?: BuiltinAppPreloadKind[];

@@ -1,3 +1,5 @@
+import { copySlideAppOptions } from './SlideAppOptions';
+import { WhiteboardCallbacks } from './WhiteboardCallbacks';
 import { RoomOptions, WhiteboardRoomOptions, WhiteboardSdkOptions, SdkOptions, SlideAppOptions } from './WhiteboardOptions';
 
 export function buildRoomOptions(options: WhiteboardRoomOptions): RoomOptions {
@@ -20,9 +22,8 @@ export function buildRoomOptions(options: WhiteboardRoomOptions): RoomOptions {
 }
 
 /** Optional host values stay absent, except the shared Native defaults applied below. */
-export function buildSdkOptions(options: WhiteboardSdkOptions): SdkOptions {
-  const slideAppOptions: SlideAppOptions = options.slideAppOptions
-    ? JSON.parse(JSON.stringify(options.slideAppOptions)) as SlideAppOptions : {};
+export function buildSdkOptions(options: WhiteboardSdkOptions, callbacks?: WhiteboardCallbacks): SdkOptions {
+  const slideAppOptions: SlideAppOptions = copySlideAppOptions(options.slideAppOptions);
   slideAppOptions.showRenderError = options.slideAppOptions?.showRenderError ?? false;
   return {
     appIdentifier: options.appIdentifier,
@@ -41,6 +42,9 @@ export function buildSdkOptions(options: WhiteboardSdkOptions): SdkOptions {
     presentationAppOptions: options.presentationAppOptions,
     slideAppOptions: slideAppOptions,
     enableSlideInterrupterAPI: options.enableSlideInterrupterAPI,
+    enableRtcIntercept: callbacks?.audioMixerBridge !== undefined ? true : undefined,
+    enableRtcAudioEffectIntercept: callbacks?.audioEffectBridge !== undefined ? true : undefined,
+    enablePcmDataCallback: callbacks?.onPcmDataUpdate !== undefined ? true : undefined,
     loggerOptions: options.localLogOptions ? { localLog: options.localLogOptions } : undefined,
     backgroundImageLoadOptions: options.backgroundImageLoadOptions,
   };

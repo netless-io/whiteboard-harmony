@@ -4,6 +4,15 @@ import { util } from '@kit.ArkTS';
 import { WhitePreloadResult } from './WhiteboardCallbacks';
 import { SlideDiagnostics, SlideDiagnosticRequest } from './SlideDiagnostics';
 
+export interface SlideControlMessage {
+  type: string;
+  volume?: number;
+  slideId?: string;
+  recoverBy?: string;
+  payload?: SlideRecoveryPayload;
+}
+interface SlideRecoveryPayload { slideIndex: number; }
+
 interface NativeJoinRoomOptions extends RoomOptions {
   __nativeTags?: Record<string, string>;
 }
@@ -234,6 +243,16 @@ export class DsBridge {
     return this.slideDiagnostics;
   }
 
+  /** Guard queued JavaScript with the Room generation as well as the Native state. */
+  postSlideMessage(message: SlideControlMessage): Promise<void> {
+    if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+    const scope: LifecycleScope = { documentId: this.scope.documentId, generation: this.scope.generation };
+    return this.webView.runJavaScript(`window.__whiteRunScoped(${JSON.stringify(scope)},()=>{window.postMessage(${JSON.stringify(message)},'*');return true;})`)
+      .then((result: string): void => {
+        if (this.invalid || !this.matches(scope) || result !== 'true') throw new Error('StaleScope');
+      });
+  }
+
   getSlideVolume(timeoutMs: number): Promise<number> {
     if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
     return this.diagnostics().getSlideVolume(timeoutMs);
@@ -274,7 +293,13 @@ export class DsBridge {
     try {
       const args: Args = JSON.parse(argStr)
       if (typeof args._dscbstub === 'string') callbackId = args._dscbstub;
-      if (args.data && nameStr[0] !== '_dsb') {
+      if (nameStr[0] === 'rtc' || nameStr[0] === 'pcm') {
+        // Existing Android/iOS audio protocols use flat data, including 0 and null.
+        // Snapshot the current scope so an async result cannot reach a replacement Room.
+        if (this.invalid || (this.state !== 'joining' && this.state !== 'active')) return JSON.stringify(ret);
+        callbackScope = { documentId: this.scope.documentId, generation: this.scope.generation };
+        arg = args.data ?? null;
+      } else if (args.data && nameStr[0] !== '_dsb') {
         const envelope = args.data as ESObject as LifecycleEnvelope;
         if (!this.matches(envelope.scope) || this.invalid) return JSON.stringify(ret);
         if (nameStr[0] === 'sdk' && nameStr[1] === 'roomInitializationProgress' &&

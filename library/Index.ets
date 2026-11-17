@@ -24,6 +24,7 @@ export {
   AppliancePluginOptions,
   LocalLogOptions,
   SlideAppOptions,
+  SlideFixedFrameSize,
   SlideNavigationButtonMode,
   SlideSyncEventQueuePolicy,
   VersionWorkerBlacklist,
@@ -80,3 +81,5 @@ export {
 } from "./src/main/ets/Types"
 
 export const VERSION = "0.2.14";
+
+export { SlideAudioEffectBridge, SlideAudioMixerBridge } from './src/main/ets/SlideAudioBridge';

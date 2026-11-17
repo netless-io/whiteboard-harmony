@@ -39,6 +39,7 @@ function parseJsonOrNull<T>(input: string): T | null {
 export class SdkJsInterface {
   private whiteboardCallbacks?: WhiteboardCallbacks;
   private slideListener?: SlideListener;
+  private slideListenerWasSet: boolean = false;
   private postMessageCallback?: PostMessageCallback;
 
   constructor(callbacks?: WhiteboardCallbacks) {
@@ -48,11 +49,12 @@ export class SdkJsInterface {
   setPostMessageCallback = (postMessageCallback: PostMessageCallback): void => {
     this.postMessageCallback = postMessageCallback;
   };
-  setSlideListener = (slideListener: SlideListener): void => {
+  setSlideListener = (slideListener?: SlideListener): void => {
+    this.slideListenerWasSet = true;
     this.slideListener = slideListener;
   };
   private getSlideListener(): SlideListener | undefined {
-    return this.slideListener ?? this.whiteboardCallbacks?.slideListener;
+    return this.slideListenerWasSet ? this.slideListener : this.whiteboardCallbacks?.slideListener;
   }
   private notify(callback: () => void): void {
     try {

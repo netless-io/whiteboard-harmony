@@ -4,8 +4,10 @@ import { BackgroundImageLoadOptions, RoomOptions, SdkOptions, WhiteboardOptions,
 import { WhiteboardController } from './WhiteboardController';
 import { DsBridge } from './DsBridge';
 import { RoomJsInterface, SDKError, SdkJsInterface } from './JsInterfaces';
+import { SlidePcmJsInterface, SlideRtcJsInterface } from './SlideAudioBridge';
 import { WhiteboardCallbacks } from './WhiteboardCallbacks';
 import { Logger } from './Logger';
+import { SlideListener } from './Types';
 import { buildRoomOptions, buildSdkOptions } from './WhiteboardJoinOptions';
 
 function validateBackgroundImageLoadOptions(options?: BackgroundImageLoadOptions): void {
@@ -115,12 +117,14 @@ export struct Whiteboard {
 
           this.dsBridge.addJavascriptObject(sdkJsInterface, "sdk")
           this.dsBridge.addJavascriptObject(roomJsInterface, "room")
+          this.dsBridge.addJavascriptObject(new SlideRtcJsInterface(this.callbacks), "rtc")
+          this.dsBridge.addJavascriptObject(new SlidePcmJsInterface(this.callbacks), "pcm")
 
-          const sdkOptions: SdkOptions = buildSdkOptions(this.options)
+          const sdkOptions: SdkOptions = buildSdkOptions(this.options, this.callbacks)
           this.controller.configureSdk(sdkOptions, (writable: boolean) => {
             this.controller.setInitialWritable(writable)
             this.callbacks.onRoomReady?.()
-          })
+          }, (listener?: SlideListener) => sdkJsInterface.setSlideListener(listener))
           if (!this.controller.attachWhiteboard(this.dsBridge)) return;
           if (this.autoJoin) {
             this.controller.joinRoom(this.options as WhiteboardOptions).catch((error: Error) => Logger.error('join room error', error))
