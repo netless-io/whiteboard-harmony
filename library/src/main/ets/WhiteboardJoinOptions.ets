@@ -18,6 +18,14 @@ export function buildRoomOptions(options: WhiteboardRoomOptions): RoomOptions {
     undoCacheScenesCount: options.undoCacheScenesCount,
     windowParams: options.windowParams,
     appliancePluginOptions: options.appliancePluginOptions,
+    actionQueue: options.actionQueue === undefined ? undefined : {
+      enabled: options.actionQueue.enabled,
+      windowBytes: options.actionQueue.windowBytes,
+      maxBatchDurationMs: options.actionQueue.maxBatchDurationMs,
+      safetyFactor: options.actionQueue.safetyFactor,
+      fixedAllowanceMs: options.actionQueue.fixedAllowanceMs,
+      responseReserveMs: options.actionQueue.responseReserveMs,
+    },
   };
 }
 

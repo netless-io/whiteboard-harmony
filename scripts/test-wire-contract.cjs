@@ -147,6 +147,19 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
 }
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test('actionQueue preserves omission, false, and all scheduler options in real Native JSON', async () => {
+  const e = environment();
+  for (const actionQueue of [undefined, {enabled:false}, {enabled:true,windowBytes:900000,
+    maxBatchDurationMs:25,safetyFactor:1.5,fixedAllowanceMs:0,responseReserveMs:0}]) {
+    const before=JSON.stringify(actionQueue);
+    await e.join({actionQueue});
+    const payload=e.received.filter(x=>x.method==='joinRoom').at(-1).args[0];
+    assert.equal(Object.hasOwn(payload,'actionQueue'),actionQueue!==undefined);
+    assert.deepEqual(payload.actionQueue,actionQueue);
+    assert.equal(JSON.stringify(actionQueue),before);
+  }
+  e.native.destroy();return e;
+});
 for(const api of ['leaveRoom','disconnect'])test(`actual JSON ${api} failure stays observable and next join retires both lifecycle scopes`,async()=>{
  const e=environment({closeError:'synthetic old close failure'});await e.join();const old=e.life.lifecycle.task;
  await assert.rejects(e.controller[api](),/synthetic old close failure/);assert.equal(e.roomLogs.length,1);

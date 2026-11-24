@@ -154,8 +154,15 @@ export interface ApplianceCursorImagesOptions {
 }
 
 export interface ApplianceSyncOptions {
-  interval: number;
-  smoothSync: boolean;
+  interval?: number;
+  smoothSync?: boolean;
+  perKeyUpdates?: boolean;
+  batchRender?: boolean;
+  monitorActionQueue?: boolean;
+}
+
+export interface AppliancePencilEraserOptions {
+  useBitMap?: boolean;
 }
 
 export interface ApplianceBezierOptions {
@@ -188,6 +195,9 @@ export interface AppliancePluginExtrasOptions {
   useWorker?: 'auto' | 'mainThread';
   /** 是否使用简单模式，默认 true */
   useSimple?: boolean;
+  /** Coordinate rounding tolerance; 0 disables rounding. Default 0.01 in the supporting plugin. */
+  coordinateTolerance?: number;
+  pencilEraser?: AppliancePencilEraserOptions;
   /** 是否使用背景 Svg 功能，默认 false */
   useBackgroundThread?: boolean;
   /** 画布配置项 */
@@ -242,6 +252,16 @@ export interface WhiteboardSdkOptions {
   localLogOptions?: LocalLogOptions;
   backgroundImageLoadOptions?: BackgroundImageLoadOptions;
 }
+/** Optional upload scheduling; omission preserves the embedded SDK default. */
+export interface ActionQueueOptions {
+  enabled: boolean;
+  windowBytes?: number;
+  maxBatchDurationMs?: number;
+  safetyFactor?: number;
+  fixedAllowanceMs?: number;
+  responseReserveMs?: number;
+}
+
 export interface WhiteboardRoomOptions {
   roomUuid: string;
   roomToken: string;
@@ -257,6 +277,7 @@ export interface WhiteboardRoomOptions {
   undoCacheScenesCount?: number;
   windowParams?: WindowParams;
   appliancePluginOptions?: AppliancePluginOptions;
+  actionQueue?: ActionQueueOptions;
 }
 /** Existing automatic-join integrations stay source compatible. */
 export interface WhiteboardOptions extends WhiteboardSdkOptions, WhiteboardRoomOptions {
@@ -316,4 +337,5 @@ export interface RoomOptions {
   undoCacheScenesCount?: number;
   windowParams?: WindowParams;
   appliancePluginOptions?: AppliancePluginOptions;
+  actionQueue?: ActionQueueOptions;
 }
