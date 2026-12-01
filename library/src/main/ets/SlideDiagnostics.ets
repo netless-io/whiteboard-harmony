@@ -15,7 +15,6 @@ class VolumeRequest {
   resolve: (volume: number) => void = () => {};
   reject: (reason: Error) => void = () => {};
   timer?: number;
-  settled: boolean = false;
 }
 
 class LogRequest {
@@ -40,32 +39,25 @@ class LogRequest {
 /** Native adapter for the Slide message protocol already embedded in all three SDKs. */
 export class SlideDiagnostics {
   private send: (request: SlideDiagnosticRequest) => Promise<void>;
+  private readVolume: () => Promise<number>;
   private volume?: VolumeRequest;
   private logs: Map<string, LogRequest> = new Map<string, LogRequest>();
 
-  constructor(send: (request: SlideDiagnosticRequest) => Promise<void>) { this.send = send; }
+  constructor(send: (request: SlideDiagnosticRequest) => Promise<void>, readVolume: () => Promise<number>) {
+    this.send = send;
+    this.readVolume = readVolume;
+  }
 
   getSlideVolume(timeoutMs: number): Promise<number> {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return Promise.reject(new Error('InvalidSlideTimeout'));
-    // The legacy volume response has no request ID. Share an outstanding query;
-    // after cancellation/timeout, drain its response before accepting another one.
-    if (this.volume) {
-      return this.volume.settled ? Promise.reject(new Error('SlideVolumeResponsePending')) : this.volume.promise!;
-    }
+    if (this.volume) return this.volume.promise!;
     const pending = new VolumeRequest();
     const result = new Promise<number>((resolve, reject) => { pending.resolve = resolve; pending.reject = reject; });
     pending.promise = result;
     this.volume = pending;
     pending.timer = setTimeout(() => this.finishVolume(pending, new Error('SlideVolumeTimeout')), timeoutMs);
-    try {
-      this.send(new SlideDiagnosticRequest('@slide/_get_volume_')).catch((error: Error) => {
-        if (this.volume === pending) this.volume = undefined;
-        this.finishVolume(pending, error);
-      });
-    } catch (error) {
-      this.volume = undefined;
-      this.finishVolume(pending, error as Error);
-    }
+    this.readVolume().then((volume: number) => this.finishVolume(pending, undefined, volume),
+      (error: Error) => this.finishVolume(pending, error));
     return result;
   }
 
@@ -97,15 +89,7 @@ export class SlideDiagnostics {
       value = (typeof args === 'string' ? JSON.parse(args) : args) as Record<string, Object>;
     } catch (_) { return; }
     if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-    if (value.type === '@slide/_report_volume_') {
-      const pending = this.volume;
-      this.volume = undefined;
-      if (!pending || pending.settled) return;
-      const volume = value.volume;
-      if (typeof volume !== 'number' || !Number.isFinite(volume) || volume < 0 || volume > 1) {
-        this.finishVolume(pending, new Error('InvalidSlideVolume'));
-      } else this.finishVolume(pending, undefined, volume);
-    } else if (value.type === '@slide/_report_log_') {
+    if (value.type === '@slide/_report_log_') {
       if (typeof value.sessionId !== 'string') return;
       const pending = this.logs.get(value.sessionId);
       if (!pending) return;
@@ -148,12 +132,11 @@ export class SlideDiagnostics {
 
   reset(): void {
     this.cancel(new Error('HostInvalid'));
-    this.volume = undefined;
   }
 
   private finishVolume(pending: VolumeRequest, error?: Error, volume?: number): void {
-    if (pending.settled) return;
-    pending.settled = true;
+    if (this.volume !== pending) return;
+    this.volume = undefined;
     if (pending.timer !== undefined) clearTimeout(pending.timer);
     pending.timer = undefined;
     if (error) pending.reject(error); else pending.resolve(volume!);

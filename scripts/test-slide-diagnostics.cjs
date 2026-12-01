@@ -29,12 +29,21 @@ const tests = [];
 const test = (name, run) => tests.push({ name, run });
 async function environment() {
   const e = h.environment(); await e.join();
-  const messages = [], plans = [];
+  const messages = [], plans = [], volumeReplies = [];
   const slide = { volumeAdjuster: { volume: 0.75 }, handleLogReport(sessionId) {
     const plan = plans.shift(); if (plan) plan(sessionId); return Promise.resolve();
   } };
   const onMessage = vm.runInContext(`(function(${slideAlias}){return ${handler};})`, e.context)(slide);
   let paused = false;
+  e.context.Slide = slide;
+  const callHandler = e.native.dsInitBridge.callHandler.bind(e.native.dsInitBridge);
+  e.native.dsInitBridge.callHandler = (method, args, callback) => {
+    if (method !== 'sdk.getSlideVolume') return callHandler(method, args, callback);
+    return callHandler(method, args, value => {
+      if (paused) volumeReplies.push(() => callback(value));
+      else callback(value);
+    });
+  };
   e.context.window.postMessage = value => {
     messages.push(JSON.parse(JSON.stringify(value)));
     if (!paused) queueMicrotask(() => {
@@ -42,7 +51,7 @@ async function environment() {
       if (value.customMessage) e.sdkEvents.onPostMessage(JSON.stringify(value));
     });
   };
-  return Object.assign(e, { messages, plans, slide,
+  return Object.assign(e, { messages, plans, slide, volumeReplies,
     pause(value = true) { paused = value; },
     emit(value) { e.sdkEvents.onPostMessage(JSON.stringify(value)); },
     chunk(sessionId, index, total, log) {
@@ -50,13 +59,14 @@ async function environment() {
     },
   });
 }
-test('embedded volume protocol returns 0, 0.75 and 1; parallel callers share one query', async () => {
+test('scoped volume query returns the embedded Slide volume; parallel callers share one query', async () => {
   const e = await environment();
   for (const value of [0, 0.75, 1]) { e.slide.volumeAdjuster.volume = value; assert.equal(await e.controller.getSlideVolume(), value); }
-  e.pause(); const before = e.messages.length;
+  e.pause(); e.slide.volumeAdjuster.volume = 0.4;
   const first = e.controller.getSlideVolume(), second = e.controller.getSlideVolume();
-  assert.equal(first, second); assert.equal(e.messages.length, before + 1);
-  e.emit({ type: '@slide/_report_volume_', volume: 0.4 }); assert.equal(await first, 0.4);
+  await flush();
+  assert.equal(first, second); assert.equal(e.volumeReplies.length, 1);
+  e.volumeReplies.shift()(); assert.equal(await first, 0.4);
   assert.equal(e.native.slideDiagnostics.volume, undefined); await e.controller.leaveRoom();
 });
 test('real JSON error payloads normalize missing/invalid indices and unknown types', async () => {
@@ -127,16 +137,38 @@ test('independent log requests cannot cross sessions and the same output path ca
   e.chunk(b, 1, 1, 'B'); e.chunk(a, 1, 1, 'A'); await Promise.all([first, second]);
   assert.equal(fs.readFileSync(fileA, 'utf8'), 'A'); assert.equal(fs.readFileSync(fileB, 'utf8'), 'B'); await e.controller.leaveRoom();
 });
-test('timeouts reject and close files; late ID-less volume response is drained before another query', async () => {
+test('timeouts release the volume request; late replies cannot settle a replacement query', async () => {
   const e = await environment(); e.pause();
   const volume = e.controller.getSlideVolume(17); const failedVolume = assert.rejects(volume, /SlideVolumeTimeout/);
   const log = e.controller.requestSlideLog(path.join(directory, 'timeout.log'), 17);
   const descriptor = [...e.native.slideDiagnostics.logs.values()][0].file.fd;
   const failedLog = assert.rejects(log, /SlideLogTimeout/); e.expireTimers(17); await Promise.all([failedVolume, failedLog]);
   assert.throws(() => fs.fstatSync(descriptor), /EBADF/);
-  await assert.rejects(e.controller.getSlideVolume(), /SlideVolumeResponsePending/);
-  e.emit({ type: '@slide/_report_volume_', volume: 0.2 }); e.pause(false);
-  assert.equal(await e.controller.getSlideVolume(), 0.75); await e.controller.leaveRoom();
+  e.slide.volumeAdjuster.volume = 0.35;
+  const replacement = e.controller.getSlideVolume();
+  await flush();
+  assert.equal(e.volumeReplies.length, 2);
+  e.volumeReplies.shift()();
+  e.emit({ type: '@slide/_report_volume_', volume: 0.2 });
+  assert.ok(e.native.slideDiagnostics.volume);
+  e.volumeReplies.shift()();
+  assert.equal(await replacement, 0.35); await e.controller.leaveRoom();
+});
+test('leaving and rejoining allow a fresh volume reading even when the old reply has not arrived', async () => {
+  const e = await environment(); e.pause();
+  const old = e.controller.getSlideVolume();
+  const cancelled = assert.rejects(old, /Cancelled/);
+  await e.controller.leaveRoom(); await cancelled;
+  await e.join();
+  e.slide.volumeAdjuster.volume = 0.25;
+  const current = e.controller.getSlideVolume();
+  await flush();
+  assert.equal(e.volumeReplies.length, 2);
+  e.volumeReplies.shift()();
+  assert.ok(e.native.slideDiagnostics.volume);
+  e.volumeReplies.shift()();
+  assert.equal(await current, 0.25);
+  await e.controller.leaveRoom();
 });
 for (const operation of ['leave', 'detach', 'destroy', 'navigation', 'replace']) test(`${operation} cancels requests, closes files and fences late log replies`, async () => {
   const e = await environment(); e.pause();
@@ -160,7 +192,7 @@ test('file open/write errors, malformed chunks, invalid volume, invalid options 
     await assert.rejects(e.controller.getSlideVolume(timeout), /InvalidSlideTimeout/);
     await assert.rejects(e.controller.requestSlideLog(path.join(directory, 'invalid.log'), timeout), /InvalidSlideTimeout/);
   }
-  e.pause(); const volume = e.controller.getSlideVolume(); e.emit({ type: '@slide/_report_volume_', volume: '0.5' });
+  e.slide.volumeAdjuster.volume = '0.5'; const volume = e.controller.getSlideVolume();
   await assert.rejects(volume, /InvalidSlideVolume/);
   const invalid = e.controller.requestSlideLog(path.join(directory, 'malformed.log'));
   let pending = [...e.native.slideDiagnostics.logs.values()][0];
@@ -177,7 +209,6 @@ test('file open/write errors, malformed chunks, invalid volume, invalid options 
 test('WebView script rejection rejects and releases log descriptors', async () => {
   const e = await environment(); const run = e.native.webView.runJavaScript;
   e.native.webView.runJavaScript = code => code.startsWith('window.postMessage(') ? Promise.reject(new Error('synthetic WebView failure')) : run(code);
-  await assert.rejects(e.controller.getSlideVolume(), /synthetic WebView failure/);
   const result = e.controller.requestSlideLog(path.join(directory, 'webview.log'));
   const pending = [...e.native.slideDiagnostics.logs.values()][0];
   await assert.rejects(result, /synthetic WebView failure/); assert.throws(() => fs.fstatSync(pending.file.fd), /EBADF/);

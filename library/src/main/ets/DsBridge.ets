@@ -238,7 +238,28 @@ export class DsBridge {
       this.slideDiagnostics = new SlideDiagnostics((request: SlideDiagnosticRequest): Promise<void> => {
         if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
         return this.webView.runJavaScript(`window.postMessage(${JSON.stringify(request)}, '*');`).then((): void => {});
-      });
+      }, () => new Promise<number>((resolve, reject) => {
+        this.send('sdk.getSlideVolume', null, (value: object) => {
+          try {
+            if (typeof value !== 'string') {
+              reject(new Error('InvalidSlideVolume'));
+              return;
+            }
+            if (this.isError(value)) {
+              reject(new Error((JSON.parse(value) as LifecycleErrorResult).__error.message));
+              return;
+            }
+            const volume = (JSON.parse(value) as Record<string, Object>).volume;
+            if (typeof volume !== 'number' || !Number.isFinite(volume) || volume < 0 || volume > 1) {
+              reject(new Error('InvalidSlideVolume'));
+              return;
+            }
+            resolve(volume);
+          } catch (error) {
+            reject(error as Error);
+          }
+        });
+      }));
     }
     return this.slideDiagnostics;
   }

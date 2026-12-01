@@ -19,7 +19,7 @@ export function buildRoomOptions(options: WhiteboardRoomOptions): RoomOptions {
     windowParams: options.windowParams,
     appliancePluginOptions: options.appliancePluginOptions,
     actionQueue: options.actionQueue === undefined ? undefined : {
-      enabled: options.actionQueue.enabled,
+      enabled: options.actionQueue.enabled ?? true,
       windowBytes: options.actionQueue.windowBytes,
       maxBatchDurationMs: options.actionQueue.maxBatchDurationMs,
       safetyFactor: options.actionQueue.safetyFactor,

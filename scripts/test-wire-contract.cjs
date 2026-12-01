@@ -102,6 +102,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
   const joinReplies = [];
   const sdk = {
     getLifecycle: handler(sources.SDK, 'getLifecycle'),
+    getSlideVolume: handler(sources.SDK, 'getSlideVolume'),
     newWhiteSdk(options, cb) { received.push({ method: 'newWhiteSdk', args: plain([options]) }); cb('{}'); },
     joinRoom(options, cb) {
       received.push({ method: 'joinRoom', args: plain([options]) });
@@ -149,13 +150,14 @@ const tests = [];
 const test = (name, run) => tests.push({ name, run });
 test('actionQueue preserves omission, false, and all scheduler options in real Native JSON', async () => {
   const e = environment();
-  for (const actionQueue of [undefined, {enabled:false}, {enabled:true,windowBytes:900000,
-    maxBatchDurationMs:25,safetyFactor:1.5,fixedAllowanceMs:0,responseReserveMs:0}]) {
+  for (const actionQueue of [undefined, {enabled:false}, {drainTimeoutMs:1700}, {enabled:true,windowBytes:900000,
+    maxBatchDurationMs:25,safetyFactor:1.5,fixedAllowanceMs:500,responseReserveMs:100,drainTimeoutMs:3000}]) {
     const before=JSON.stringify(actionQueue);
     await e.join({actionQueue});
     const payload=e.received.filter(x=>x.method==='joinRoom').at(-1).args[0];
     assert.equal(Object.hasOwn(payload,'actionQueue'),actionQueue!==undefined);
-    assert.deepEqual(payload.actionQueue,actionQueue);
+    const expected = actionQueue === undefined ? undefined : {enabled:true,...actionQueue};
+    assert.deepEqual(payload.actionQueue,expected);
     assert.equal(JSON.stringify(actionQueue),before);
   }
   e.native.destroy();return e;
