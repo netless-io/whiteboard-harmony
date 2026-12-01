@@ -239,6 +239,17 @@ struct ReleaseE2E {
       await this.join(command.uid ?? '');
       return JSON.stringify(this.status());
     }
+    if (command.action === 'remountHost') {
+      // Fixture-only host destruction, with no explicit leaveRoom before unmount.
+      const options: WhiteboardSdkOptions = this.sdkOptions;
+      this.mounted = false;
+      await new Promise<void>((resolve): void => { setTimeout(resolve, 300); });
+      this.controller = new ReleaseController();
+      this.prepared = false; this.joined = false;
+      this.preloadCount = 0; this.preload = undefined;
+      await this.initialize(options);
+      return JSON.stringify({ remounted: true });
+    }
     if (command.action === 'status') return JSON.stringify(this.status());
     if (command.action === 'prepare') {
       this.controller.resumeAttachment();
