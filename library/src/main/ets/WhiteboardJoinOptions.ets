@@ -25,6 +25,7 @@ export function buildRoomOptions(options: WhiteboardRoomOptions): RoomOptions {
       safetyFactor: options.actionQueue.safetyFactor,
       fixedAllowanceMs: options.actionQueue.fixedAllowanceMs,
       responseReserveMs: options.actionQueue.responseReserveMs,
+      drainTimeoutMs: options.actionQueue.drainTimeoutMs,
     },
   };
 }

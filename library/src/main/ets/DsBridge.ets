@@ -438,12 +438,13 @@ export class DsBridge {
   private error(message: string): object { const result: LifecycleErrorResult = new LifecycleErrorResult(); result.__error.message = message; return JSON.stringify(result) as ESObject; }
 
   /** Explicit initialization replaces the previous Room, including a detached component with the same identity. */
-  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>): boolean {
+  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now()): boolean {
     this.recoverNavigation();
     this.logPreload('native_join_entry');
     const sdkSnapshot: SdkOptions = JSON.parse(JSON.stringify(sdkOptions)) as SdkOptions;
     const parameters: RoomOptions = JSON.parse(JSON.stringify(roomOptions)) as RoomOptions;
     if (!parameters.uuid || !parameters.roomToken || !parameters.uid) {ready(this.error('InvalidJoinParameters'));return false;}
+    this.addNativeTags(parameters as NativeJoinRoomOptions, initializationStartMs);
     const key: string = JSON.stringify([sdkSnapshot.appIdentifier, parameters.uuid, parameters.uid]);
     const admission: number = this.admissionEpoch;
     Promise.resolve(true).then(() => {
@@ -514,7 +515,6 @@ export class DsBridge {
     this.prepareConfiguration(sdkOptions, (roomOptions as RoomOptions).timeout ?? 45000, (setupValue: object) => {
       if (this.invalid || generation !== this.scope.generation || !this.pending) return;
       if (this.isError(setupValue)) { this.cancelJoinDeadline(); const pending = this.pending; this.pending = undefined; this.state = 'blocked'; pending(setupValue); return; }
-      this.addNativeTags(roomOptions as NativeJoinRoomOptions);
       this.logPreload('join_dispatch');
       this.send('sdk.joinRoom', [roomOptions], (value: object) => {
         if (this.invalid || generation !== this.scope.generation || !this.pending) return;
@@ -527,14 +527,13 @@ export class DsBridge {
     }, true);
   }
 
-  private addNativeTags(parameters: NativeJoinRoomOptions): void {
-    // Match Android: T0 is dispatch time after SDK readiness, in device local time.
+  private addNativeTags(parameters: NativeJoinRoomOptions, initializationStartMs: number): void {
     const now: Date = new Date();
     const pad = (value: number): string => value.toString().padStart(2, '0');
     const nativeTags: Record<string, string> = parameters.__nativeTags ?? {};
     nativeTags['traceId'] = util.generateRandomUUID();
     nativeTags['time'] = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    nativeTags['initializationStartMs'] = now.getTime().toString();
+    nativeTags['initializationStartMs'] = initializationStartMs.toString();
     parameters.__nativeTags = nativeTags;
   }
 

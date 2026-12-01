@@ -254,12 +254,13 @@ export interface WhiteboardSdkOptions {
 }
 /** Optional upload scheduling; omission preserves the embedded SDK default. */
 export interface ActionQueueOptions {
-  enabled: boolean;
+  enabled?: boolean;
   windowBytes?: number;
   maxBatchDurationMs?: number;
   safetyFactor?: number;
   fixedAllowanceMs?: number;
   responseReserveMs?: number;
+  drainTimeoutMs?: number;
 }
 
 export interface WhiteboardRoomOptions {

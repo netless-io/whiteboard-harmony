@@ -9,7 +9,7 @@ vm.runInNewContext(helper.slice(0, helper.indexOf('const tests = [];')) + '\nmod
   { module: mod, exports: mod.exports, require, __dirname, console, process, queueMicrotask, setTimeout, clearTimeout });
 const h = mod.exports;
 const assetRoot = path.join(__dirname, '../library/src/main/resources/rawfile/whiteboard');
-const main = fs.readdirSync(assetRoot).find(name => /^main\..*\.js$/.test(name));
+const main = fs.readdirSync(assetRoot).find(name => name.endsWith('.js') && fs.readFileSync(path.join(assetRoot, name), 'utf8').includes('@slide/_get_volume_'));
 const bundle = fs.readFileSync(path.join(assetRoot, main), 'utf8');
 const ast = h.ts.createSourceFile(main, bundle, h.ts.ScriptTarget.Latest, true);
 let handler;

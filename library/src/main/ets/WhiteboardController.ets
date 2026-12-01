@@ -145,6 +145,7 @@ export class WhiteboardController {
   getPreparationInfo(): PreparationInfo | undefined { return this.whiteboard?.preparationInfo(); }
 
   async joinRoom(options: WhiteboardRoomOptions): Promise<object> {
+    const initializationStartMs: number = Date.now();
     const room: WhiteboardRoomOptions = JSON.parse(JSON.stringify(options)) as WhiteboardRoomOptions;
     return new Promise<object>((resolve, reject) => {
       let settled: boolean = false;
@@ -173,7 +174,7 @@ export class WhiteboardController {
           this.writable = result.isWritable;
           finish(undefined, result);
           roomReady?.(result.isWritable);
-        });
+        }, initializationStartMs);
       }).catch((error: Error) => finish(error));
     });
   }
@@ -1090,7 +1091,7 @@ export class WhiteboardController {
     if (!this.whiteboard) return Promise.reject(new Error('Whiteboard is not attached'));
     return this.whiteboard.postSlideMessage({ type: '@slide/_recover_', slideId: slideId,
       recoverBy: slideIndex === undefined ? 'reloadCurrentPage' : 'renderOtherPage',
-      payload: slideIndex === undefined ? undefined : { slideIndex: slideIndex } });
+      payload: { slideIndex: slideIndex ?? 0 } });
   }
 
   private notifySlideRtc(method: string, args: ESObject[], effects: boolean): void {

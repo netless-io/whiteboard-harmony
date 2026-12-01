@@ -4,7 +4,7 @@ const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('nod
 const helper=fs.readFileSync(path.join(__dirname,'test-wire-contract.cjs'),'utf8'),m={exports:{}};
 vm.runInNewContext(helper.slice(0,helper.indexOf('const tests = [];'))+'\nmodule.exports={environment,ts};',
  {module:m,exports:m.exports,require,__dirname,console,process,queueMicrotask,setTimeout,clearTimeout});
-const h=m.exports,root=path.resolve(__dirname,'../../Whiteboard-bridge'),ark=path.resolve(__dirname,'../library/src/main/ets');
+const h=m.exports,root=process.env.WHITEBOARD_BRIDGE_ROOT || path.resolve(__dirname,'../../Whiteboard-bridge'),ark=path.resolve(__dirname,'../library/src/main/ets');
 const plain=x=>JSON.parse(JSON.stringify(x));
 function moduleAt(file,e,cache={}){
  if(cache[file])return cache[file].exports;
@@ -83,7 +83,7 @@ test('volume and recovery use scoped dispatch, quote IDs and preserve zero index
  const e=h.environment();await e.join();const calls=[];e.context.window.postMessage=x=>calls.push(plain(x));
  const original=e.native.webView.runJavaScript;e.native.webView.runJavaScript=code=>original(code).then(x=>typeof x==='boolean'?String(x):x);
  await e.controller.updateSlideVolume(0);await e.controller.recoverSlide('slide"\n');await e.controller.recoverSlide('slide',0);
- assert.deepEqual(calls,[{type:'@slide/_update_volume_',volume:0},{type:'@slide/_recover_',slideId:'slide"\n',recoverBy:'reloadCurrentPage'},{type:'@slide/_recover_',slideId:'slide',recoverBy:'renderOtherPage',payload:{slideIndex:0}}]);
+ assert.deepEqual(calls,[{type:'@slide/_update_volume_',volume:0},{type:'@slide/_recover_',slideId:'slide"\n',recoverBy:'reloadCurrentPage',payload:{slideIndex:0}},{type:'@slide/_recover_',slideId:'slide',recoverBy:'renderOtherPage',payload:{slideIndex:0}}]);
  await assert.rejects(e.controller.updateSlideVolume(NaN),/Invalid/);await assert.rejects(e.controller.recoverSlide('slide',-1),/Invalid/);
  await e.controller.leaveRoom();await assert.rejects(e.controller.updateSlideVolume(1),/StaleScope/);e.native.destroy();
 });
