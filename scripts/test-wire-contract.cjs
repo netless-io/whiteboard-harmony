@@ -13,6 +13,14 @@ const pinned = name => revision ? execFileSync('git', ['show', `${revision}:src/
 const sources = Object.fromEntries(['index', 'Lifecycle', 'SDK', 'Room'].map(name => [name, pinned(name)]));
 const compile = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
 const plain = value => JSON.parse(JSON.stringify(value));
+function optionImports(name) {
+  assert.equal(name, './SlideAppOptions');
+  const mod = { exports: {} };
+  vm.runInNewContext(compile(fs.readFileSync(path.join(__dirname, '../library/src/main/ets/SlideAppOptions.ets'), 'utf8')),
+    { module: mod, exports: mod.exports, require: optionImports });
+  return mod.exports;
+}
+
 function member(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   let found;
@@ -41,12 +49,22 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     return mod.exports;
   }
   function requireModule(name) {
-    if (name === '@kit.ArkTS') return { util: { generateRandomUUID: randomUUID } };
+    if (name === '@kit.BasicServicesKit') return { systemDateTime: { TimeType: {STARTUP: 0}, getUptime: () => 456.75 } };
+    if (name === '@kit.ArkTS') return { util: { generateRandomUUID: randomUUID, TextEncoder: class {
+      encodeInto(input) { return new (require('node:util').TextEncoder)().encode(input); }
+    } } };
+    if (name === '@kit.CoreFileKit') return { fileIo: {
+      OpenMode: { CREATE: fs.constants.O_CREAT, READ_WRITE: fs.constants.O_RDWR, APPEND: fs.constants.O_APPEND },
+      openSync(file, flags) { return { fd: fs.openSync(file, flags, 0o600) }; },
+      writeSync(fd, buffer) { return fs.writeSync(fd, require('node:buffer').Buffer.from(buffer)); },
+      closeSync(file) { fs.closeSync(typeof file === 'number' ? file : file.fd); },
+    } };
     if (name === '@kit.ArkUI') return { ColorMetrics: {} };
     if (name === 'uuid') return { v4: randomUUID };
     if (name === './Logger') return { Logger: { error() {}, info() {} } };
     if (name === './Lifecycle') return load('Lifecycle', sources.Lifecycle);
     if (name === '../bridge') return scoped;
+    if (name === './RoomInitializationTiming') return load('RoomInitializationTiming', fs.readFileSync(path.join(bridgeRoot, 'src/native/RoomInitializationTiming.ts'), 'utf8'));
     if (name === '@netless/webview-bridge') return load('transport', fs.readFileSync(path.join(bridgeRoot, 'node_modules/@netless/webview-bridge/src/bridge.ts'), 'utf8'));
     if (name.startsWith('./')) return load(name, fs.readFileSync(path.join(__dirname, '../library/src/main/ets', name.slice(2) + '.ets'), 'utf8'));
     throw new Error(`unexpected import ${name}`);
@@ -59,7 +77,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     } else {
       wire.push({ direction: 'Native->Bridge', script: code });
     }
-    return vm.runInContext(code, context);
+    return Promise.resolve(vm.runInContext(code, context));
   } });
   context.window._dsbridge = { call(method, args) {
     wire.push({ direction: 'Bridge->Native', method, args: JSON.parse(args) });
@@ -84,6 +102,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
   const joinReplies = [];
   const sdk = {
     getLifecycle: handler(sources.SDK, 'getLifecycle'),
+    getSlideVolume: handler(sources.SDK, 'getSlideVolume'),
     newWhiteSdk(options, cb) { received.push({ method: 'newWhiteSdk', args: plain([options]) }); cb('{}'); },
     joinRoom(options, cb) {
       received.push({ method: 'joinRoom', args: plain([options]) });
@@ -122,10 +141,27 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     return input;
   }
   return { native, controller, join, wire, received, callbacks, nativeCallbacks, sdkInterface, sdkEvents,
-    scoped, life, context, joinReplies, roomLogs, closeReplies, timeoutLeave() { for(const timer of [...timers]) if(timer.delay===20000) {timers.delete(timer);timer.fn();} }, get closeCount() { return closeCount; } };
+    scoped, life, context, joinReplies, roomLogs, closeReplies,
+    expireTimers(delay) { for (const timer of [...timers]) if (timer.delay === delay) { timers.delete(timer); timer.fn(); } },
+    get pendingTimers() { return timers.size; },
+    timeoutLeave() { for(const timer of [...timers]) if(timer.delay===20000) {timers.delete(timer);timer.fn();} }, get closeCount() { return closeCount; } };
 }
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test('actionQueue preserves omission, false, and all scheduler options in real Native JSON', async () => {
+  const e = environment();
+  for (const actionQueue of [undefined, {enabled:false}, {drainTimeoutMs:1700}, {enabled:true,windowBytes:900000,
+    maxBatchDurationMs:25,safetyFactor:1.5,fixedAllowanceMs:500,responseReserveMs:100,drainTimeoutMs:3000}]) {
+    const before=JSON.stringify(actionQueue);
+    await e.join({actionQueue});
+    const payload=e.received.filter(x=>x.method==='joinRoom').at(-1).args[0];
+    assert.equal(Object.hasOwn(payload,'actionQueue'),actionQueue!==undefined);
+    const expected = actionQueue === undefined ? undefined : {enabled:true,...actionQueue};
+    assert.deepEqual(payload.actionQueue,expected);
+    assert.equal(JSON.stringify(actionQueue),before);
+  }
+  e.native.destroy();return e;
+});
 for(const api of ['leaveRoom','disconnect'])test(`actual JSON ${api} failure stays observable and next join retires both lifecycle scopes`,async()=>{
  const e=environment({closeError:'synthetic old close failure'});await e.join();const old=e.life.lifecycle.task;
  await assert.rejects(e.controller[api](),/synthetic old close failure/);assert.equal(e.roomLogs.length,1);
@@ -139,6 +175,30 @@ test('actual JSON replacement after Native leave deadline continues; late JS clo
  assert.equal(e.roomLogs.length,1);assert.equal(e.life.lifecycle.state,'active');assert.equal(e.native.state,'active');
  e.closeReplies[0]();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(e.native.state,'active');assert.equal(e.life.lifecycle.state,'active');
  e.native.destroy();return e;
+});
+test('initialization callback preserves real JSON, source clocks and App identity and rejects stale scopes', async () => {
+  const e = environment(); await e.join();
+  e.nativeCallbacks.setOnRoomInitializationProgress(value => e.callbacks.push(['initialization', plain(value)]));
+  const events = new e.sdkEvents.constructor(true, plain(e.native.scope));
+  const event = { stage: 'slideInit', status: 'success', roomUUID: 'synthetic-room',
+    timestamp: 1790000000000.25, elapsedMs: 123.125, nativeElapsedMs: 138.625, appId: 'slide-1', appGeneration: 2,
+    setupCause: 'rebuild', initialSnapshotId: 'snapshot-1' };
+  events.onRoomInitializationProgress(event);
+  assert.deepEqual(e.callbacks.at(-1), ['initialization', event]);
+  const wire = e.wire.find(x => x.method === 'sdk.roomInitializationProgress');
+  assert.deepEqual(wire.args.data, { scope: plain(e.native.scope), value: event });
+  for (const scope of [{ ...plain(e.native.scope), generation: 0 }, { ...plain(e.native.scope), generation: 99 }, { documentId: 'stale', generation: 1 }]) {
+    e.scoped.scopedCall(scope)('sdk.roomInitializationProgress', event);
+  }
+  for (const invalid of [{...event,status:'skipped'}, {...event,status:'start',stage:'appliancePluginInit'},
+    {...event,elapsedMs:'123'}, {...event,nativeElapsedMs:undefined}, {...event,nativeElapsedMs:1}]) {
+    events.onRoomInitializationProgress(invalid);
+  }
+  assert.equal(e.callbacks.length, 1);
+  e.nativeCallbacks.setOnRoomInitializationProgress(() => { throw Error('host observer'); });
+  assert.doesNotThrow(() => events.onRoomInitializationProgress(event));
+  await e.controller.disconnect(); events.onRoomInitializationProgress(event);
+  assert.equal(e.callbacks.length, 1); return e;
 });
 test('actual JSON preserves explicit false, nested options, enums, omission and native T0', async () => {
   const e = environment();
@@ -167,7 +227,7 @@ test('SDK region survives actual JSON transport; Room region remains an explicit
   const e = environment();
   const buildersSource = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const module = { exports: {} };
-  vm.runInNewContext(compile(buildersSource), { module, exports: module.exports });
+  vm.runInNewContext(compile(buildersSource), { module, exports: module.exports, require: optionImports });
   const sdkOptions = module.exports.buildSdkOptions({ appIdentifier: 'synthetic-app', region: 'sg' });
   const absent = plain(module.exports.buildSdkOptions({ appIdentifier: 'synthetic-app' }));
   assert.ok(!Object.hasOwn(absent, 'region'), 'omitted region must retain the Web SDK default');
@@ -183,7 +243,7 @@ test('apiHosts keeps omission and copies the host array through actual Native JS
   const e = environment();
   const source = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const mod = { exports: {} };
-  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports });
+  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports, require: optionImports });
   const absent = plain(mod.exports.buildSdkOptions({ appIdentifier: 'synthetic-app' }));
   assert.ok(!Object.hasOwn(absent, 'apiHosts'));
   const hosts = ['api.netless.group'];
@@ -198,7 +258,7 @@ test('model preload opt-in preserves omission/false/true across Native JSON', as
   const e = environment();
   const source = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const mod = { exports: {} };
-  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports });
+  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports, require: optionImports });
   for (const enabled of [undefined, false, true]) {
     const options = mod.exports.buildSdkOptions({ appIdentifier: 'synthetic-app', enableModelPreload: enabled });
     const payload = plain(options);
@@ -214,7 +274,7 @@ test('App preload list preserves omission, empty selection and exact kind names 
   const e = environment();
   const source = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
   const mod = { exports: {} };
-  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports });
+  vm.runInNewContext(compile(source), { module: mod, exports: mod.exports, require: optionImports });
   for (const kinds of [undefined, [], ['Slide', 'Presentation'], ['DocsViewer', 'MediaPlayer']]) {
     const input = { appIdentifier: 'synthetic-app', preloadBuiltinApps: kinds };
     const options = mod.exports.buildSdkOptions(input);
@@ -383,7 +443,7 @@ test('Slide showRenderError defaults false in actual JSON and preserves explicit
     e = environment();
     const original = JSON.stringify(input);
     const buildersSource = fs.readFileSync(path.join(__dirname, '../library/src/main/ets/WhiteboardJoinOptions.ets'), 'utf8');
-    const mod = { exports: {} }; vm.runInNewContext(compile(buildersSource), { module: mod, exports: mod.exports });
+    const mod = { exports: {} }; vm.runInNewContext(compile(buildersSource), { module: mod, exports: mod.exports, require: optionImports });
     const options = mod.exports.buildSdkOptions({ appIdentifier: 'synthetic-app', slideAppOptions: input });
     e.controller.configureSdk(options, () => {}); await e.controller.prepareCompletion();
     const actual = e.received.find(x => x.method === 'newWhiteSdk').args[0].slideAppOptions;
@@ -478,7 +538,7 @@ process.on('beforeExit', () => {
 
 (async () => {
  const module = {exports:{}};
- vm.runInNewContext(compile(fs.readFileSync(path.join(__dirname,'../library/src/main/ets/WhiteboardJoinOptions.ets'),'utf8')), {module,exports:module.exports,require:()=>({}),JSON});
+ vm.runInNewContext(compile(fs.readFileSync(path.join(__dirname,'../library/src/main/ets/WhiteboardJoinOptions.ets'),'utf8')), {module,exports:module.exports,require:optionImports,JSON});
  for(const enabled of [undefined,false,true]) {
   const options=module.exports.buildSdkOptions({appIdentifier:'synthetic-app',enableAppliancePlugin:true,enablePreLoadAppliancePlugin:enabled});
   const payload=plain(options);assert.equal(Object.hasOwn(payload,'enablePreLoadAppliancePlugin'),enabled!==undefined);

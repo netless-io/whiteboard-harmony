@@ -2,6 +2,16 @@ import { Logger } from './Logger';
 import { RoomOptions, SdkOptions, PreparationInfo } from './WhiteboardOptions';
 import { util } from '@kit.ArkTS';
 import { WhitePreloadResult } from './WhiteboardCallbacks';
+import { SlideDiagnostics, SlideDiagnosticRequest } from './SlideDiagnostics';
+
+export interface SlideControlMessage {
+  type: string;
+  volume?: number;
+  slideId?: string;
+  recoverBy?: string;
+  payload?: SlideRecoveryPayload;
+}
+interface SlideRecoveryPayload { slideIndex: number; }
 
 interface NativeJoinRoomOptions extends RoomOptions {
   __nativeTags?: Record<string, string>;
@@ -67,11 +77,13 @@ export class DsBridge {
   private preloadEpoch: number = 0;
   private preloadObserved: boolean = false;
   private preloadDelivered: boolean = false;
+  private slideDiagnostics?: SlideDiagnostics;
 
   setDocumentRecovery(action: () => void): void { this.recoverDocument = action; }
   private recoverNavigation(): void {
     if (!this.navigationInvalid || this.destroyed) return;
     this.navigationInvalid = false; this.invalid = false;
+    this.slideDiagnostics?.reset();
     if (this.identity && DsBridge.owners.get(this.identity) === this) DsBridge.owners.delete(this.identity);
     this.identity = undefined;
     this.scope.documentId = ''; this.scope.generation++;
@@ -221,6 +233,57 @@ export class DsBridge {
     Logger.error(`${DsBridge.LOG_TAG} DEBUG ERR MSG:\n${error.replace(/'/g, "\\'")}`);
   }
 
+  private diagnostics(): SlideDiagnostics {
+    if (!this.slideDiagnostics) {
+      this.slideDiagnostics = new SlideDiagnostics((request: SlideDiagnosticRequest): Promise<void> => {
+        if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+        return this.webView.runJavaScript(`window.postMessage(${JSON.stringify(request)}, '*');`).then((): void => {});
+      }, (resolve: (volume: number) => void, reject: (error: Error) => void): (() => void) | undefined => {
+        return this.send('sdk.getSlideVolume', null, (value: object) => {
+          try {
+            if (typeof value !== 'string') {
+              reject(new Error('InvalidSlideVolume'));
+              return;
+            }
+            if (this.isError(value)) {
+              reject(new Error((JSON.parse(value) as LifecycleErrorResult).__error.message));
+              return;
+            }
+            const volume = (JSON.parse(value) as Record<string, Object>).volume;
+            if (typeof volume !== 'number' || !Number.isFinite(volume) || volume < 0 || volume > 1) {
+              reject(new Error('InvalidSlideVolume'));
+              return;
+            }
+            resolve(volume);
+          } catch (error) {
+            reject(error as Error);
+          }
+        }, reject);
+      });
+    }
+    return this.slideDiagnostics;
+  }
+
+  /** Guard queued JavaScript with the Room generation as well as the Native state. */
+  postSlideMessage(message: SlideControlMessage): Promise<void> {
+    if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+    const scope: LifecycleScope = { documentId: this.scope.documentId, generation: this.scope.generation };
+    return this.webView.runJavaScript(`window.__whiteRunScoped(${JSON.stringify(scope)},()=>{window.postMessage(${JSON.stringify(message)},'*');return true;})`)
+      .then((result: string): void => {
+        if (this.invalid || !this.matches(scope) || result !== 'true') throw new Error('StaleScope');
+      });
+  }
+
+  getSlideVolume(timeoutMs: number): Promise<number> {
+    if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+    return this.diagnostics().getSlideVolume(timeoutMs);
+  }
+
+  requestSlideLog(path: string, timeoutMs: number): Promise<boolean> {
+    if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
+    return this.diagnostics().requestSlideLog(path, timeoutMs);
+  }
+
   // JSSdk call native entry
   public call(methodName: string, argStr: string): string {
     class Args {
@@ -251,9 +314,17 @@ export class DsBridge {
     try {
       const args: Args = JSON.parse(argStr)
       if (typeof args._dscbstub === 'string') callbackId = args._dscbstub;
-      if (args.data && nameStr[0] !== '_dsb') {
+      if (nameStr[0] === 'rtc' || nameStr[0] === 'pcm') {
+        // Existing Android/iOS audio protocols use flat data, including 0 and null.
+        // Snapshot the current scope so an async result cannot reach a replacement Room.
+        if (this.invalid || (this.state !== 'joining' && this.state !== 'active')) return JSON.stringify(ret);
+        callbackScope = { documentId: this.scope.documentId, generation: this.scope.generation };
+        arg = args.data ?? null;
+      } else if (args.data && nameStr[0] !== '_dsb') {
         const envelope = args.data as ESObject as LifecycleEnvelope;
         if (!this.matches(envelope.scope) || this.invalid) return JSON.stringify(ret);
+        if (nameStr[0] === 'sdk' && nameStr[1] === 'roomInitializationProgress' &&
+          (!envelope.scope || envelope.scope.generation === 0 || (this.state !== 'joining' && this.state !== 'active'))) return JSON.stringify(ret);
         callbackScope = envelope.scope;
         if (nameStr[0] === 'sdk' && nameStr[1] === 'documentNavigating') {
           this.pageBegin(); return JSON.stringify(ret);
@@ -264,6 +335,7 @@ export class DsBridge {
           return JSON.stringify(ret);
         }
         arg = envelope.value;
+        if (nameStr[0] === 'sdk' && nameStr[1] === 'postMessage') this.slideDiagnostics?.onMessage(arg);
       } else if (args.data) {
         arg = args.data;
       }
@@ -387,12 +459,13 @@ export class DsBridge {
   private error(message: string): object { const result: LifecycleErrorResult = new LifecycleErrorResult(); result.__error.message = message; return JSON.stringify(result) as ESObject; }
 
   /** Explicit initialization replaces the previous Room, including a detached component with the same identity. */
-  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>): boolean {
+  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now()): boolean {
     this.recoverNavigation();
     this.logPreload('native_join_entry');
     const sdkSnapshot: SdkOptions = JSON.parse(JSON.stringify(sdkOptions)) as SdkOptions;
     const parameters: RoomOptions = JSON.parse(JSON.stringify(roomOptions)) as RoomOptions;
     if (!parameters.uuid || !parameters.roomToken || !parameters.uid) {ready(this.error('InvalidJoinParameters'));return false;}
+    this.addNativeTags(parameters as NativeJoinRoomOptions, initializationStartMs);
     const key: string = JSON.stringify([sdkSnapshot.appIdentifier, parameters.uuid, parameters.uid]);
     const admission: number = this.admissionEpoch;
     Promise.resolve(true).then(() => {
@@ -463,7 +536,6 @@ export class DsBridge {
     this.prepareConfiguration(sdkOptions, (roomOptions as RoomOptions).timeout ?? 45000, (setupValue: object) => {
       if (this.invalid || generation !== this.scope.generation || !this.pending) return;
       if (this.isError(setupValue)) { this.cancelJoinDeadline(); const pending = this.pending; this.pending = undefined; this.state = 'blocked'; pending(setupValue); return; }
-      this.addNativeTags(roomOptions as NativeJoinRoomOptions);
       this.logPreload('join_dispatch');
       this.send('sdk.joinRoom', [roomOptions], (value: object) => {
         if (this.invalid || generation !== this.scope.generation || !this.pending) return;
@@ -476,18 +548,23 @@ export class DsBridge {
     }, true);
   }
 
-  private addNativeTags(parameters: NativeJoinRoomOptions): void {
-    // Match Android: T0 is dispatch time after SDK readiness, in device local time.
+  private addNativeTags(parameters: NativeJoinRoomOptions, initializationStartMs: number): void {
     const now: Date = new Date();
     const pad = (value: number): string => value.toString().padStart(2, '0');
     const nativeTags: Record<string, string> = parameters.__nativeTags ?? {};
     nativeTags['traceId'] = util.generateRandomUUID();
     nativeTags['time'] = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    nativeTags['initializationStartMs'] = initializationStartMs.toString();
     parameters.__nativeTags = nativeTags;
   }
 
-  private send(method: string, args: ESObject[] | null, handler?: Callback<object>): void {
-    if (this.scope.documentId.length === 0) { this.ready.push(() => this.send(method, args, handler)); return; }
+  private send(method: string, args: ESObject[] | null, handler?: Callback<object>,
+    onDispatchError?: (error: Error) => void): (() => void) | undefined {
+    if (this.scope.documentId.length === 0) {
+      if (onDispatchError) onDispatchError(new Error('StaleScope'));
+      else this.ready.push(() => { this.send(method, args, handler); });
+      return undefined;
+    }
     const marker: LifecycleMarker = new LifecycleMarker();
     marker.__whiteScope.documentId = this.scope.documentId;
     marker.__whiteScope.generation = this.scope.generation;
@@ -496,11 +573,12 @@ export class DsBridge {
       if (!this.matches(envelope.scope) || this.invalid) { handler?.(this.error('StaleScope')); return; }
       handler(envelope.value);
     } : undefined;
-    this.dsInitBridge.callHandler(method, [marker, ...(args ?? [])], response);
+    return this.dsInitBridge.callHandler(method, [marker, ...(args ?? [])], response, onDispatchError);
   }
 
   /** Cancel admissions even before their replacement microtask has run. */
   cancelPendingJoins(): void {
+    this.slideDiagnostics?.cancel(new Error('Cancelled'));
     this.admissionEpoch++;
     if (this.replacement) this.cancelReplacement(this.replacement);
   }
@@ -512,6 +590,7 @@ export class DsBridge {
     });
   }
   private closeRoom(handler: Callback<object>): void {
+    this.slideDiagnostics?.cancel(new Error('Cancelled'));
     if (this.destroyed) { handler('{}' as ESObject); return; }
     if (this.invalid) { handler(this.error('HostInvalid')); return; }
     if (this.closeResult !== undefined) { handler(this.closeResult); return; }
@@ -554,6 +633,7 @@ export class DsBridge {
   invalidate(): void {
     if (this.invalid) return;
     this.invalid = true; this.state = 'blocked'; this.ready = [];
+    this.slideDiagnostics?.cancel(new Error('HostInvalid'));
     this.cancelJoinDeadline();
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
     this.leaveDeadline = undefined;
@@ -615,6 +695,7 @@ class Call {
   callbackId: number;
   data: string;
   method: string;
+  onDispatchError?: (error: Error) => void;
 
   constructor(method: string, id: number, args: object[] = []) {
     this.data = JSON.stringify(args);
@@ -652,7 +733,12 @@ export class DsInitBridge {
     this.dispatchStartupQueue();
   };
   private dispatchJavascriptCall = (call: Call): void => {
-    this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
+    const pending = this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
+    if (call.onDispatchError) {
+      pending.catch((error: Error): void => {
+        if (this.handlerMap.delete(call.callbackId)) call.onDispatchError?.(error);
+      });
+    }
   };
   public returnValue = (obj: CallResponse): void => {
     const id = obj.id;
@@ -669,13 +755,29 @@ export class DsInitBridge {
       Logger.error("js callback handle error", e);
     }
   };
-  public callHandler = (method: string, args: ESObject[] | null, handler?: Callback<object>): void => {
+  public callHandler = (method: string, args: ESObject[] | null, handler?: Callback<object>,
+    onDispatchError?: (error: Error) => void): (() => void) => {
     const call = new Call(method, ++this.callID, args ?? []);
+    call.onDispatchError = onDispatchError;
 
     if (handler) {
       this.handlerMap.set(call.callbackId, handler);
     }
 
-    this.callList ? this.callList.push(call) : this.dispatchJavascriptCall(call);
+    const cancel = (): void => {
+      this.handlerMap.delete(call.callbackId);
+      if (this.callList) {
+        const index = this.callList.indexOf(call);
+        if (index >= 0) this.callList.splice(index, 1);
+      }
+    };
+    try {
+      if (this.callList) this.callList.push(call);
+      else this.dispatchJavascriptCall(call);
+    } catch (error) {
+      cancel();
+      throw error as Error;
+    }
+    return cancel;
   };
 }

@@ -2,6 +2,7 @@ export { Whiteboard } from './src/main/ets/Whiteboard'
 
 export {
   ApplianceInitLoadingChangeEvent,
+  RoomInitializationProgressEvent,
   BackgroundImageLoadEvent,
   BackgroundImageSource,
   WhiteboardCallbacks,
@@ -14,6 +15,8 @@ export { SDKError } from "./src/main/ets/SDKError"
 
 export {
   DynamicConfigOptions,
+  ActionQueueOptions,
+  AppliancePencilEraserOptions,
   BuiltinAppPreloadKind,
   AppliancePluginExtrasOptions,
   BackgroundImageLoadOptions,
@@ -23,6 +26,7 @@ export {
   AppliancePluginOptions,
   LocalLogOptions,
   SlideAppOptions,
+  SlideFixedFrameSize,
   SlideNavigationButtonMode,
   SlideSyncEventQueuePolicy,
   VersionWorkerBlacklist,
@@ -79,3 +83,5 @@ export {
 } from "./src/main/ets/Types"
 
 export const VERSION = "0.2.15";
+
+export { SlideAudioEffectBridge, SlideAudioMixerBridge } from './src/main/ets/SlideAudioBridge';

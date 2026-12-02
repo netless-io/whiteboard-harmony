@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { Whiteboard, WhiteboardCallbacks, WhiteboardController, WhiteboardSdkOptions,
   WhiteboardRoomOptions, WindowParams, WindowAppParam, WindowDocsEvent,
-  DispatchDocsEventResult, Region, Appliance, WhitePreloadResult, PreparationInfo, SlideErrorType, VERSION } from '@shengwang/whiteboard';
+  DispatchDocsEventResult, Region, Appliance, WhitePreloadResult, RoomInitializationProgressEvent, PreparationInfo, SlideErrorType, VERSION } from '@shengwang/whiteboard';
 import { DsBridge } from '@shengwang/whiteboard/src/main/ets/DsBridge';
 
 // Example-only gate: mount the actual Whiteboard and capture its normal attachment,
@@ -41,6 +41,8 @@ interface ReleaseCommand {
   action: string;
   uid?: string;
   payload?: string;
+  actionQueue?: boolean;
+  writable?: boolean;
 }
 interface PreloadObservation extends WhitePreloadResult { count: number; }
 interface CallbackObservation {
@@ -92,6 +94,7 @@ struct ReleaseE2E {
   private room?: PrivateRoom;
   private prepared: boolean = false;
   private joined: boolean = false;
+  private actionQueueEnabled: boolean = false;
   private roomReadyCount: number = 0;
   private explicitPrepareCalls: number = 0;
   private immediateJoinRequestedWithoutReady: boolean = false;
@@ -107,7 +110,12 @@ struct ReleaseE2E {
   @State mounted: boolean = false;
   @StorageLink('ReleaseE2ECommand') @Watch('onCommand') command: string = '';
 
+  private initializationCount: number = 0;
+
   aboutToAppear(): void {
+    this.callbacks.onRoomInitializationProgress = (event: RoomInitializationProgressEvent): void => {
+      this.record('initialization-' + (++this.initializationCount), 'initialization', JSON.stringify(event));
+    };
     this.callbacks.onPreloadStateChange = (result: WhitePreloadResult): void => {
       this.preloadCount++;
       this.preload = { state: result.state, message: result.message, count: this.preloadCount };
@@ -204,7 +212,8 @@ struct ReleaseE2E {
     params.originSize = { width: 1280, height: 720 };
     const room: WhiteboardRoomOptions = { roomUuid: this.room.uuid, roomToken: this.room.roomToken,
       uid, region: Region.CN_HZ, writable: true, disableCameraTransform: false,
-      undoCacheScenesCount: 32, timeout: 45000, windowParams: params };
+      undoCacheScenesCount: 32, timeout: 45000, windowParams: params,
+      actionQueue: this.actionQueueEnabled ? { enabled: true } : undefined };
     await this.controller.joinRoom(room);
     this.joined = true;
     this.prepared = this.controller.getPreparationInfo()?.ready ?? false;
@@ -230,6 +239,17 @@ struct ReleaseE2E {
       await this.join(command.uid ?? '');
       return JSON.stringify(this.status());
     }
+    if (command.action === 'remountHost') {
+      // Fixture-only host destruction, with no explicit leaveRoom before unmount.
+      const options: WhiteboardSdkOptions = this.sdkOptions;
+      this.mounted = false;
+      await new Promise<void>((resolve): void => { setTimeout(resolve, 300); });
+      this.controller = new ReleaseController();
+      this.prepared = false; this.joined = false;
+      this.preloadCount = 0; this.preload = undefined;
+      await this.initialize(options);
+      return JSON.stringify({ remounted: true });
+    }
     if (command.action === 'status') return JSON.stringify(this.status());
     if (command.action === 'prepare') {
       this.controller.resumeAttachment();
@@ -242,7 +262,13 @@ struct ReleaseE2E {
       this.controller.disableSerialization(false);
       return JSON.stringify({ enabled: true });
     }
-    if (command.action === 'join') return JSON.stringify(await this.join(command.uid ?? ''));
+    if (command.action === 'join') {
+      this.actionQueueEnabled = command.actionQueue ?? this.actionQueueEnabled;
+      return JSON.stringify(await this.join(command.uid ?? ''));
+    }
+    if (command.action === 'setWritable') {
+      return JSON.stringify({ writable: await this.controller.setWritable(command.writable ?? true) });
+    }
     if (command.action === 'leave') {
       await this.controller.leaveRoom(); this.joined = false; return JSON.stringify({ left: true });
     }

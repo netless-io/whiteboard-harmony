@@ -10,6 +10,7 @@ import {
   toRoomPhase,
 } from './Types';
 import {
+  RoomInitializationProgressEvent,
   ApplianceInitLoadingChangeEvent,
   BackgroundImageLoadEvent,
   WhiteboardCallbacks,
@@ -38,6 +39,7 @@ function parseJsonOrNull<T>(input: string): T | null {
 export class SdkJsInterface {
   private whiteboardCallbacks?: WhiteboardCallbacks;
   private slideListener?: SlideListener;
+  private slideListenerWasSet: boolean = false;
   private postMessageCallback?: PostMessageCallback;
 
   constructor(callbacks?: WhiteboardCallbacks) {
@@ -47,11 +49,12 @@ export class SdkJsInterface {
   setPostMessageCallback = (postMessageCallback: PostMessageCallback): void => {
     this.postMessageCallback = postMessageCallback;
   };
-  setSlideListener = (slideListener: SlideListener): void => {
+  setSlideListener = (slideListener?: SlideListener): void => {
+    this.slideListenerWasSet = true;
     this.slideListener = slideListener;
   };
   private getSlideListener(): SlideListener | undefined {
-    return this.slideListener ?? this.whiteboardCallbacks?.slideListener;
+    return this.slideListenerWasSet ? this.slideListener : this.whiteboardCallbacks?.slideListener;
   }
   private notify(callback: () => void): void {
     try {
@@ -132,6 +135,17 @@ export class SdkJsInterface {
     Logger.info(`WhiteSDK throwError: ${args}`);
     this.whiteboardCallbacks?.throwError?.(args);
   };
+  roomInitializationProgress = (args: object): void => {
+    const event = args as RoomInitializationProgressEvent;
+    if (!event || typeof event.roomUUID !== 'string' || !event.roomUUID ||
+      !['joinRoom', 'windowManagerMount', 'appliancePluginInit', 'slideInit'].includes(event.stage) ||
+      !['start', 'success', 'error'].includes(event.status) ||
+      (event.status === 'start' && event.stage !== 'joinRoom') ||
+      typeof event.timestamp !== 'number' || typeof event.elapsedMs !== 'number' || typeof event.nativeElapsedMs !== 'number' ||
+      !Number.isFinite(event.timestamp) || !Number.isFinite(event.elapsedMs) || !Number.isFinite(event.nativeElapsedMs) ||
+      event.elapsedMs < 0 || event.nativeElapsedMs < event.elapsedMs) return;
+    this.notify(() => this.whiteboardCallbacks?.onRoomInitializationProgress?.(event));
+  };
   logger = (args: object): void => {
     Logger.info(`WhiteSDK logger: ${args}`);
     this.whiteboardCallbacks?.onLogger?.(args);
@@ -190,6 +204,7 @@ export class SdkJsInterface {
       const errorMsg: string = typeof jsonObject.errorMsg === 'string' ? jsonObject.errorMsg : '';
       const slideId: string = typeof jsonObject.slideId === 'string' ? jsonObject.slideId : '';
       const slideIndex: number = typeof jsonObject.slideIndex === 'number' && Number.isInteger(jsonObject.slideIndex)
+        && jsonObject.slideIndex >= 0 && jsonObject.slideIndex <= 2147483647
         ? jsonObject.slideIndex : -1;
       this.notify(() => this.getSlideListener()?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));
       this.notify(() => this.whiteboardCallbacks?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));

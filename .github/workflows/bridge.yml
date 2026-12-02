@@ -1,0 +1,41 @@
+name: bridge-check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "carrot.yml"
+      - "carrot.yaml"
+      - ".github/workflows/bridge.yml"
+      - "library/src/main/resources/rawfile/whiteboard/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "carrot.yml"
+      - "carrot.yaml"
+      - ".github/workflows/bridge.yml"
+      - "library/src/main/resources/rawfile/whiteboard/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --global rabbit-tools@1.0.0-alpha.3
+      - run: rabbit clone
+      - run: rabbit check
+      - name: Check embedded Bridge marker
+        run: |
+          bridge_commit=$(git -C ../whiteboard-bridge rev-parse HEAD)
+          marker="library/src/main/resources/rawfile/whiteboard/${bridge_commit:0:7}"
+          if [[ ! -f "$marker" || -s "$marker" ]]; then
+            echo "::error file=$marker::Expected an empty marker for Bridge $bridge_commit"
+            exit 1
+          fi

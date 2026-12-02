@@ -150,7 +150,7 @@ const options: WhiteboardOptions = {
 
 | Harmony 回调 | 语义与参数 |
 | --- | --- |
-| `onSlideError(type, message, slideId, slideIndex)` | 通用渲染错误；包括 RESOURCE_ERROR、RUNTIME_ERROR、RUNTIME_WARN、CANVAS_CRASH，未知类型映射为 UNKNOWN。slideIndex 保留底层值，-1 表示未提供；不要当作从 1 开始的页面回调。 |
+| `onSlideError(type, message, slideId, slideIndex)` | 通用渲染错误；包括 RESOURCE_ERROR、RUNTIME_ERROR、RUNTIME_WARN、CANVAS_CRASH，未知类型映射为 UNKNOWN。slideIndex 保留非负 32 位整数（包括 0），缺失或无效时为 -1；不要当作从 1 开始的页面回调。 |
 | `onSlideResourceMaxRetries(url, message, jsStack?)` | 指定资源加载失败且重试耗尽；前两个参数对齐 Android，额外保留 iOS NSError 中的 JS 堆栈。它与 onSlideError 是独立通知。 |
 | `slideOpenUrl(url)` | 用户点击 Slide 链接，通知宿主处理。 |
 | `slideUrlInterrupter(url, complete)` | 异步替换资源 URL，仅在 enableSlideInterrupterAPI=true 时启用；未设置处理器时返回原 URL。每次只采用首次 complete 的结果；处理器抛出异常时返回原 URL。 |
@@ -165,6 +165,22 @@ URL 拦截优先调用直接设置的 `slideUrlInterrupter`，避免两个处理
 `debug`、`forceCanvas`、`bgColor`、`invisibleBehavior`，以及既有的缩放、帧率和导航配置。
 隐藏行为可使用导出的 `SlideInvisibleBehavior.Frozen` / `Pause`。未传字段继续使用内嵌
 Bridge / app-slide 的默认值；显式 false 和 0 会原样传递。资源重试次数不使用背景图的 -1 无限重试约定。
+
+### Slide 音量查询与日志导出
+
+已入房后，通过 Controller 获取异步结果：
+
+```typescript
+const volume: number = await controller.getSlideVolume(); // 0..1
+// filesDir 来自宿主 UIAbilityContext.filesDir；父目录必须存在。
+const success: boolean = await controller.requestSlideLog(`${filesDir}/slide.log`);
+```
+
+- `getSlideVolume(timeoutMs: number = 15000): Promise<number>`：读取 Slide 协议的全局音量；并行查询共享同一个在途请求。
+- `requestSlideLog(path: string, timeoutMs: number = 15000): Promise<boolean>`：按 sessionId 收集 Slide 引擎日志，去重并按分片索引排序后，以 UTF-8 追加到指定沙箱文件；不存在的文件会创建，成功返回 true。
+- 文件打开/写入/关闭错误、无效响应、超时均 reject；离房、卸载、宿主替换或销毁会取消在途请求并关闭日志文件。不同文件可并行导出，同一文件在导出期间再次请求会返回 `SlideLogPathBusy`。
+- 该日志导出沿用 Slide 的 `@slide/_request_log_` 协议，与 `collectLocalLogs()` 的 WebView 本地日志不同；通用 `onMessage` 仍可收到原始报告消息。
+- 音量查询通过当前房间作用域和独立请求 ID 关联。取消或超时后可重新查询，迟到回包会被丢弃。
 
 ### **更改读写模式**
 
@@ -311,3 +327,30 @@ const state: UnifiedPageState = await whiteboardController.getPageState({ target
 ## 许可
 
 该仓库使用 [MIT](./LICENSE) 许可协议。
+
+
+### Slide 扩展配置与 Native 音频代理（Unreleased 源码）
+
+`SlideAppOptions` 现包含 34 项纯 JSON 配置。新增 `resize`、`disableClickDebounce`、`enableTracking`、`enableAutoForward`、`antialias`、`autoFPS`、`autoResolution`、`enableNvidiaDetect`、`enableWebAudio`、`useLocalCache`、`skipActionWhenFrozen`、`justSildeReadonly`、`enableHotKey`、`transitionResolutionLevel`、`localGifMaxCompressedBytes`、`localGifMaxWorkingSetBytes`、`resourceTimeout`、`setupReadyTimeout`、`fixedFrameSize`。保留上游 `justSildeReadonly` 的拼写。
+
+```typescript
+slideAppOptions: {
+  antialias: false,
+  transitionResolutionLevel: 0,
+  resourceTimeout: 15000,
+  setupReadyTimeout: 0,
+  fixedFrameSize: { width: 1280, height: 720 }
+}
+```
+
+可选字段不设置时沿用上游默认。等级为整数 0..4；GIF 大小为 1..9007199254740991 bytes；resourceTimeout 为 1..2147483647 ms；setupReadyTimeout 为 0..2147483647 ms，0 为立即阈值，lazy host 仍等待真实就绪；fixedFrameSize 的宽高为正有限数，单位为 CSS px。
+
+Controller 新增 `setSlideListener(listener?)`、`updateSlideVolume(volume)`、`recoverSlide(slideId, slideIndex?)`。监听器可在挂载前设置，也可运行时替换/清除；直接回调独立保留。音量为 0..1；恢复索引从 0 开始，省略时重载当前页；后两项 Promise 表示当前房间派发成功，不是渲染/播放完成通知。
+
+在 SDK 准备前，通过 `callbacks.setAudioEffectBridge(backend)` 配置导出的 `SlideAudioEffectBridge`（15 个音效方法），或 `setAudioMixerBridge(backend)` 配置 `SlideAudioMixerBridge`（5 个旧混音方法）。`setOnPcmDataUpdate(callback)` 对齐 iOS 已有的 PCM16 回调。优先级为 PCM > 音效 > 混音；模式在 SDK 创建时确定。代理对象和函数留在 Native，不放到 slideAppOptions 中。
+
+音效方法支持 number/Promise<number>，异常、无效数值或 15 秒超时返回 -1。宿主实际 RTC SDK 的状态通过 Controller 的 `setEffectFinished(soundId)`、`setEffectSoundId(soundId,state)`、`setEffectDurationUpdate(filePath,duration)`、`setMediaState(state,errorCode)` 回传。音效状态为 810/811/813/814，旧混音为 710/711/713/714；位置和时长沿用 RTC 毫秒单位。宿主负责调用真实 RTC SDK，并在离房时停止旧音频。旧协议是 WebView/房间级，未扩展为按窗口的自定义音频 factory。
+
+当前候选内嵌 Bridge 94e1dea，使用 app-slide 0.2.111、Web SDK 2.16.64、WindowManager 1.0.30 和 Appliance Plugin 1.1.50。该构建包含已合入的 Slide 配置映射和 RTC 回调作用域更新。
+
+离线回归：`node scripts/test-slide-native-parity.cjs`，使用真实 Native/Bridge JSON 协议与 fake RTC 后端；不代表真实音频播放验收。
