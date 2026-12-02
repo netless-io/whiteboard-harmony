@@ -15,7 +15,10 @@ class VolumeRequest {
   resolve: (volume: number) => void = () => {};
   reject: (reason: Error) => void = () => {};
   timer?: number;
+  cancelRead?: () => void;
 }
+
+type ReadVolume = (resolve: (volume: number) => void, reject: (error: Error) => void) => (() => void) | undefined;
 
 class LogRequest {
   sessionId: string;
@@ -39,11 +42,11 @@ class LogRequest {
 /** Native adapter for the Slide message protocol already embedded in all three SDKs. */
 export class SlideDiagnostics {
   private send: (request: SlideDiagnosticRequest) => Promise<void>;
-  private readVolume: () => Promise<number>;
+  private readVolume: ReadVolume;
   private volume?: VolumeRequest;
   private logs: Map<string, LogRequest> = new Map<string, LogRequest>();
 
-  constructor(send: (request: SlideDiagnosticRequest) => Promise<void>, readVolume: () => Promise<number>) {
+  constructor(send: (request: SlideDiagnosticRequest) => Promise<void>, readVolume: ReadVolume) {
     this.send = send;
     this.readVolume = readVolume;
   }
@@ -56,8 +59,12 @@ export class SlideDiagnostics {
     pending.promise = result;
     this.volume = pending;
     pending.timer = setTimeout(() => this.finishVolume(pending, new Error('SlideVolumeTimeout')), timeoutMs);
-    this.readVolume().then((volume: number) => this.finishVolume(pending, undefined, volume),
-      (error: Error) => this.finishVolume(pending, error));
+    try {
+      const cancelRead = this.readVolume((volume: number) => this.finishVolume(pending, undefined, volume),
+        (error: Error) => this.finishVolume(pending, error));
+      if (this.volume === pending) pending.cancelRead = cancelRead;
+      else cancelRead?.();
+    } catch (error) { this.finishVolume(pending, error as Error); }
     return result;
   }
 
@@ -139,6 +146,8 @@ export class SlideDiagnostics {
     this.volume = undefined;
     if (pending.timer !== undefined) clearTimeout(pending.timer);
     pending.timer = undefined;
+    pending.cancelRead?.();
+    pending.cancelRead = undefined;
     if (error) pending.reject(error); else pending.resolve(volume!);
   }
 

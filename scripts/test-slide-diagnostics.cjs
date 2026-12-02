@@ -37,12 +37,12 @@ async function environment() {
   let paused = false;
   e.context.Slide = slide;
   const callHandler = e.native.dsInitBridge.callHandler.bind(e.native.dsInitBridge);
-  e.native.dsInitBridge.callHandler = (method, args, callback) => {
-    if (method !== 'sdk.getSlideVolume') return callHandler(method, args, callback);
+  e.native.dsInitBridge.callHandler = (method, args, callback, onDispatchError) => {
+    if (method !== 'sdk.getSlideVolume') return callHandler(method, args, callback, onDispatchError);
     return callHandler(method, args, value => {
       if (paused) volumeReplies.push(() => callback(value));
       else callback(value);
-    });
+    }, onDispatchError);
   };
   e.context.window.postMessage = value => {
     messages.push(JSON.parse(JSON.stringify(value)));
@@ -153,6 +153,39 @@ test('timeouts release the volume request; late replies cannot settle a replacem
   assert.ok(e.native.slideDiagnostics.volume);
   e.volumeReplies.shift()();
   assert.equal(await replacement, 0.35); await e.controller.leaveRoom();
+});
+test('volume timeout, leave and dispatch failure remove callbacks before a reply', async () => {
+  const e = await environment();
+  const transport = e.native.dsInitBridge;
+  const run = e.native.webView.runJavaScript;
+  const baseline = transport.handlerMap.size;
+  const deferred = [];
+  e.native.webView.runJavaScript = code => {
+    if (!code.includes('"method":"sdk.getSlideVolume"')) return run(code);
+    deferred.push(code);
+    return Promise.resolve();
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = assert.rejects(e.controller.getSlideVolume(17), /SlideVolumeTimeout/);
+    assert.equal(transport.handlerMap.size, baseline + 1);
+    e.expireTimers(17);
+    await result;
+    assert.equal(transport.handlerMap.size, baseline);
+  }
+  const cancelled = assert.rejects(e.controller.getSlideVolume(), /Cancelled/);
+  await e.controller.leaveRoom();
+  await cancelled;
+  assert.equal(transport.handlerMap.size, baseline);
+  await e.join();
+  e.native.webView.runJavaScript = code => code.includes('"method":"sdk.getSlideVolume"')
+    ? Promise.reject(new Error('synthetic volume dispatch failure')) : run(code);
+  await assert.rejects(e.controller.getSlideVolume(), /synthetic volume dispatch failure/);
+  assert.equal(transport.handlerMap.size, baseline);
+  await run(deferred[0]);
+  assert.equal(transport.handlerMap.size, baseline);
+  e.native.webView.runJavaScript = run;
+  assert.equal(await e.controller.getSlideVolume(), 0.75);
+  await e.controller.leaveRoom();
 });
 test('leaving and rejoining allow a fresh volume reading even when the old reply has not arrived', async () => {
   const e = await environment(); e.pause();

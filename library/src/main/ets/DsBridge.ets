@@ -238,8 +238,8 @@ export class DsBridge {
       this.slideDiagnostics = new SlideDiagnostics((request: SlideDiagnosticRequest): Promise<void> => {
         if (this.invalid || this.state !== 'active') return Promise.reject(new Error('StaleScope'));
         return this.webView.runJavaScript(`window.postMessage(${JSON.stringify(request)}, '*');`).then((): void => {});
-      }, () => new Promise<number>((resolve, reject) => {
-        this.send('sdk.getSlideVolume', null, (value: object) => {
+      }, (resolve: (volume: number) => void, reject: (error: Error) => void): (() => void) | undefined => {
+        return this.send('sdk.getSlideVolume', null, (value: object) => {
           try {
             if (typeof value !== 'string') {
               reject(new Error('InvalidSlideVolume'));
@@ -258,8 +258,8 @@ export class DsBridge {
           } catch (error) {
             reject(error as Error);
           }
-        });
-      }));
+        }, reject);
+      });
     }
     return this.slideDiagnostics;
   }
@@ -558,8 +558,13 @@ export class DsBridge {
     parameters.__nativeTags = nativeTags;
   }
 
-  private send(method: string, args: ESObject[] | null, handler?: Callback<object>): void {
-    if (this.scope.documentId.length === 0) { this.ready.push(() => this.send(method, args, handler)); return; }
+  private send(method: string, args: ESObject[] | null, handler?: Callback<object>,
+    onDispatchError?: (error: Error) => void): (() => void) | undefined {
+    if (this.scope.documentId.length === 0) {
+      if (onDispatchError) onDispatchError(new Error('StaleScope'));
+      else this.ready.push(() => { this.send(method, args, handler); });
+      return undefined;
+    }
     const marker: LifecycleMarker = new LifecycleMarker();
     marker.__whiteScope.documentId = this.scope.documentId;
     marker.__whiteScope.generation = this.scope.generation;
@@ -568,7 +573,7 @@ export class DsBridge {
       if (!this.matches(envelope.scope) || this.invalid) { handler?.(this.error('StaleScope')); return; }
       handler(envelope.value);
     } : undefined;
-    this.dsInitBridge.callHandler(method, [marker, ...(args ?? [])], response);
+    return this.dsInitBridge.callHandler(method, [marker, ...(args ?? [])], response, onDispatchError);
   }
 
   /** Cancel admissions even before their replacement microtask has run. */
@@ -690,6 +695,7 @@ class Call {
   callbackId: number;
   data: string;
   method: string;
+  onDispatchError?: (error: Error) => void;
 
   constructor(method: string, id: number, args: object[] = []) {
     this.data = JSON.stringify(args);
@@ -727,7 +733,12 @@ export class DsInitBridge {
     this.dispatchStartupQueue();
   };
   private dispatchJavascriptCall = (call: Call): void => {
-    this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
+    const pending = this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
+    if (call.onDispatchError) {
+      pending.catch((error: Error): void => {
+        if (this.handlerMap.delete(call.callbackId)) call.onDispatchError?.(error);
+      });
+    }
   };
   public returnValue = (obj: CallResponse): void => {
     const id = obj.id;
@@ -744,13 +755,29 @@ export class DsInitBridge {
       Logger.error("js callback handle error", e);
     }
   };
-  public callHandler = (method: string, args: ESObject[] | null, handler?: Callback<object>): void => {
+  public callHandler = (method: string, args: ESObject[] | null, handler?: Callback<object>,
+    onDispatchError?: (error: Error) => void): (() => void) => {
     const call = new Call(method, ++this.callID, args ?? []);
+    call.onDispatchError = onDispatchError;
 
     if (handler) {
       this.handlerMap.set(call.callbackId, handler);
     }
 
-    this.callList ? this.callList.push(call) : this.dispatchJavascriptCall(call);
+    const cancel = (): void => {
+      this.handlerMap.delete(call.callbackId);
+      if (this.callList) {
+        const index = this.callList.indexOf(call);
+        if (index >= 0) this.callList.splice(index, 1);
+      }
+    };
+    try {
+      if (this.callList) this.callList.push(call);
+      else this.dispatchJavascriptCall(call);
+    } catch (error) {
+      cancel();
+      throw error as Error;
+    }
+    return cancel;
   };
 }
