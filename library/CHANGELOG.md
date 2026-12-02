@@ -1,11 +1,4 @@
-## [0.2.15] - 2026-11-28
-
-- Embed Bridge 914f623 to restore standard WebSocket constructor state constants and avoid an unnecessary close-wait timeout after the old socket is already CLOSED.
-- Keep genuine CLOSING waits and existing reconnect/cleanup behavior; preserve Web SDK 2.16.63, WindowManager 1.0.29, Appliance Plugin 1.1.49 and app-slide 0.2.109.
-
-# 版本更新记录
-
-## Unreleased
+## [0.2.16] - 2026-12-02
 
 - 补齐 19 项可选 Slide JSON 配置及 SlideFixedFrameSize，公开配置共 34 项，保留 false、合法 0 和省略值。
 - 补齐 Controller.setSlideListener 的动态替换/清除、updateSlideVolume、recoverSlide，以及 Android/iOS 已有的 15 项音效、5 项混音和 iOS PCM Native 代理与状态回传。
@@ -13,6 +6,13 @@
 
 - 新增 Controller.getSlideVolume / requestSlideLog，提供音量查询、Slide 日志 UTF-8 追加导出及 Promise 成功/失败结果，支持超时和宿主生命周期清理。
 - onSlideError 与 Android/iOS 统一：未知错误类型为 UNKNOWN，缺失或无效索引为 -1，保留非负 32 位整数索引（包括 0）。
+
+## [0.2.15] - 2026-11-28
+
+- Embed Bridge 914f623 to restore standard WebSocket constructor state constants and avoid an unnecessary close-wait timeout after the old socket is already CLOSED.
+- Keep genuine CLOSING waits and existing reconnect/cleanup behavior; preserve Web SDK 2.16.63, WindowManager 1.0.29, Appliance Plugin 1.1.49 and app-slide 0.2.109.
+
+# 版本更新记录
 
 ## [0.2.14] - 2026-11-12
 
