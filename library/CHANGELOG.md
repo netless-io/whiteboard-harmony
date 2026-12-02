@@ -9,7 +9,7 @@
 
 - 补齐 19 项可选 Slide JSON 配置及 SlideFixedFrameSize，公开配置共 34 项，保留 false、合法 0 和省略值。
 - 补齐 Controller.setSlideListener 的动态替换/清除、updateSlideVolume、recoverSlide，以及 Android/iOS 已有的 15 项音效、5 项混音和 iOS PCM Native 代理与状态回传。
-- 本批为源码实现：内嵌 app-slide 仍为 0.2.109；PR #83 八项消费映射及音频跨房间 Bridge 修复需后续正式依赖/资源升级，尚未完成本轮设备运行验收。
+- 内嵌 Bridge 94e1dea，使用 app-slide 0.2.111、Web SDK 2.16.64、WindowManager 1.0.30 和 Appliance Plugin 1.1.50。
 
 - 新增 Controller.getSlideVolume / requestSlideLog，提供音量查询、Slide 日志 UTF-8 追加导出及 Promise 成功/失败结果，支持超时和宿主生命周期清理。
 - onSlideError 与 Android/iOS 统一：未知错误类型为 UNKNOWN，缺失或无效索引为 -1，保留非负 32 位整数索引（包括 0）。

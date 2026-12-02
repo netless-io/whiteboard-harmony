@@ -180,7 +180,7 @@ const success: boolean = await controller.requestSlideLog(`${filesDir}/slide.log
 - `requestSlideLog(path: string, timeoutMs: number = 15000): Promise<boolean>`：按 sessionId 收集 Slide 引擎日志，去重并按分片索引排序后，以 UTF-8 追加到指定沙箱文件；不存在的文件会创建，成功返回 true。
 - 文件打开/写入/关闭错误、无效响应、超时均 reject；离房、卸载、宿主替换或销毁会取消在途请求并关闭日志文件。不同文件可并行导出，同一文件在导出期间再次请求会返回 `SlideLogPathBusy`。
 - 该日志导出沿用 Slide 的 `@slide/_request_log_` 协议，与 `collectLocalLogs()` 的 WebView 本地日志不同；通用 `onMessage` 仍可收到原始报告消息。
-- 旧 Slide 音量响应没有 requestId。查询取消或超时后，收到并丢弃旧响应前，再次查询会 reject `SlideVolumeResponsePending`；新 Web 文档会重置该状态，以避免迟到响应被当成新查询结果。
+- 音量查询通过当前房间作用域和独立请求 ID 关联。取消或超时后可重新查询，迟到回包会被丢弃。
 
 ### **更改读写模式**
 
@@ -351,6 +351,6 @@ Controller 新增 `setSlideListener(listener?)`、`updateSlideVolume(volume)`、
 
 音效方法支持 number/Promise<number>，异常、无效数值或 15 秒超时返回 -1。宿主实际 RTC SDK 的状态通过 Controller 的 `setEffectFinished(soundId)`、`setEffectSoundId(soundId,state)`、`setEffectDurationUpdate(filePath,duration)`、`setMediaState(state,errorCode)` 回传。音效状态为 810/811/813/814，旧混音为 710/711/713/714；位置和时长沿用 RTC 毫秒单位。宿主负责调用真实 RTC SDK，并在离房时停止旧音频。旧协议是 WebView/房间级，未扩展为按窗口的自定义音频 factory。
 
-当前仓库内嵌 app-slide 仍为 0.2.109。PR #83 的八项映射需要含该 PR 的正式上游包及新 Bridge 资源；新的音频跨房间注册修复也需新 Bridge 资源。以上为未发布源码接口，本轮尚未完成设备运行验证。
+当前候选内嵌 Bridge 94e1dea，使用 app-slide 0.2.111、Web SDK 2.16.64、WindowManager 1.0.30 和 Appliance Plugin 1.1.50。该构建包含已合入的 Slide 配置映射和 RTC 回调作用域更新。
 
 离线回归：`node scripts/test-slide-native-parity.cjs`，使用真实 Native/Bridge JSON 协议与 fake RTC 后端；不代表真实音频播放验收。

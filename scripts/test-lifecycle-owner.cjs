@@ -6,7 +6,7 @@ const code=ts.transpileModule(fs.readFileSync(source,'utf8'),{compilerOptions:{m
 function environment(logError=()=>{}){
  const mod={exports:{}},timers=[];let now=0,sequence=0,timerSequence=0;
  const epoch=new Date(2026,9,19,8,9,5).getTime();
- class ClockDate extends Date {constructor(){super(epoch+now);}}
+ class ClockDate extends Date {constructor(){super(epoch+now);}static now(){return epoch+now;}}
  vm.runInNewContext(code,{module:mod,exports:mod.exports,require(name){return name==='@kit.ArkTS'?{util:{generateRandomUUID:()=>`00000000-0000-4000-8000-${String(++sequence).padStart(12,'0')}`}}:{Logger:{error:logError,info(){}}}},console,JSON,Promise,Date:ClockDate,setTimeout(fn,ms){const id=++timerSequence;timers.push({id,at:now+ms,fn});return id;},clearTimeout(id){const index=timers.findIndex(t=>t.id===id);if(index>=0)timers.splice(index,1);}});
  const joins=[],setups=[];
  function host({handshake=true,setup=true}={}){
@@ -76,11 +76,12 @@ test('snapshots SDK, identity and nested Room payload before queue',async()=>{
  b.initializeRoom(sdk,p,()=>{});sdk.appIdentifier='mutated';sdk.nested.enabled=false;p.uuid='mutated';p.uid='mutated';p.windowParams.fullscreen=true;
  await e.advance(0);assert.equal(b.identity,JSON.stringify(['app','room','uid']));assert.equal(e.joins[0].uuid,'room');assert.equal(e.joins[0].uid,'uid');assert.equal(e.joins[0].windowParams.fullscreen,false);assert.equal(e.setups[0].appIdentifier,'app');assert.equal(e.setups[0].nested.enabled,true);
 });
-test('T0 is stamped after delayed setup and survives serialized join payload without mutating caller',async()=>{
+test('T0 is captured before delayed setup and survives serialized join payload without mutating caller',async()=>{
  const e=environment(),b=e.host({setup:false}),p={...params(),timeout:10000};p.__nativeTags={custom:'retained',time:'stale',traceId:'stale'};
  const original=JSON.stringify(p);b.initializeRoom({appIdentifier:'app'},p,()=>{});await e.advance(0);
  assert.equal(e.joins.length,0);await e.advance(2100);b.completeSetup();
- assert.equal(e.joins[0].__nativeTags.time,'2026-10-19 08:09:07');
+ assert.equal(e.joins[0].__nativeTags.time,'2026-10-19 08:09:05');
+ assert.equal(e.joins[0].__nativeTags.initializationStartMs,String(new Date(2026,9,19,8,9,5).getTime()));
  assert.equal(e.joins[0].__nativeTags.custom,'retained');
  assert.match(e.joins[0].__nativeTags.traceId,/^[0-9a-f-]{36}$/i);assert.notEqual(e.joins[0].__nativeTags.traceId,'stale');
  assert.equal(JSON.stringify(p),original);
@@ -88,10 +89,11 @@ test('T0 is stamped after delayed setup and survives serialized join payload wit
  assert.equal(e.joins[1].__nativeTags.time,'2026-10-19 08:09:07');
  assert.notEqual(e.joins[0].__nativeTags.traceId,e.joins[1].__nativeTags.traceId);assert.equal(JSON.stringify(p),original);
 });
-test('delayed handshake T0 uses the eventual dispatch second',async()=>{
+test('delayed handshake retains the original T0',async()=>{
  const e=environment(),b=e.host({handshake:false}),p={...params(),timeout:10000};
  b.initializeRoom({appIdentifier:'app'},p,()=>{});await e.advance(0);await e.advance(2100);b.completeHandshake();
- assert.equal(e.joins[0].__nativeTags.time,'2026-10-19 08:09:07');assert.equal(p.__nativeTags,undefined);
+ assert.equal(e.joins[0].__nativeTags.time,'2026-10-19 08:09:05');
+ assert.equal(e.joins[0].__nativeTags.initializationStartMs,String(new Date(2026,9,19,8,9,5).getTime()));assert.equal(p.__nativeTags,undefined);
 });
 test('same captured identity across two hosts closes old before new join',async()=>{
  const e=environment(),a=e.host(),b=e.host();a.initializeRoom({appIdentifier:'app'},params(),()=>{});await e.advance(0);
