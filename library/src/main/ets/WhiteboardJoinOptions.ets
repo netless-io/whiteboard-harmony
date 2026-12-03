@@ -46,6 +46,7 @@ export function buildSdkOptions(options: WhiteboardSdkOptions, callbacks?: White
     userCursor: options.userCursor,
     disableNewPencilStroke: false,
     enableAppliancePlugin: options.enableAppliancePlugin,
+    enableApplianceDiagrams: options.enableApplianceDiagrams,
     enablePreLoadAppliancePlugin: options.enablePreLoadAppliancePlugin,
     appliancePluginOptions: options.appliancePluginOptions,
     presentationAppOptions: options.presentationAppOptions,

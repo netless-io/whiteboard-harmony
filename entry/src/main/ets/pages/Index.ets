@@ -15,23 +15,10 @@ struct Index {
           .onClick(() => { router.pushUrl({ url: 'pages/LaunchPreloadBenchmark', params: { mode: 'preload' } }); })
         Button('预加载候课 → 进入课堂').fontSize(24).margin({ top: 20 })
           .onClick(() => { router.pushUrl({ url: 'pages/PreloadBoard' }); })
-        Button() {
-          Text('AppliancePlugin')
-            .fontSize(30)
-            .fontWeight(FontWeight.Bold)
-        }
-        .type(ButtonType.Capsule)
-        .margin({ top: 20 })
-        .backgroundColor('#0D9FFB')
-        .width('60%')
-        .height('6%')
-        .onClick(() => {
-          router.pushUrl({ url: 'pages/MultipleBoard' }).then(() => {
-            console.info('Succeeded in jumping to the MultipleBoard page.')
-          }).catch((err: BusinessError) => {
-            console.error(`Failed to jump to the MultipleBoard page. Code is ${err.code}, message is ${err.message}`)
-          })
-        })
+        this.modeButton('单白板 · 关闭 Appliance', 'single-off')
+        this.modeButton('单白板 · 开启 Appliance', 'single-on')
+        this.modeButton('多窗口 · 关闭 Appliance', 'multi-off')
+        this.modeButton('多窗口 · 开启 Appliance', 'multi-on')
 
         Button() {
           Text('AppliancePlugin（ImageBitmap）')
@@ -57,5 +44,11 @@ struct Index {
       .width('100%')
     }
     .height('100%')
+  }
+
+  @Builder
+  modeButton(title: string, mode: string) {
+    Button(title).fontSize(20).margin({ top: 12 })
+      .onClick(() => { router.pushUrl({ url: 'pages/PreloadBoard', params: { mode: mode } }); })
   }
 }

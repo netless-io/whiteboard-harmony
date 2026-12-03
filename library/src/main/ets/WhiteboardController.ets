@@ -989,6 +989,25 @@ export class WhiteboardController {
     });
   }
 
+  /** 在当前白板视图插入图表，需要开启 Appliance 和图表功能且房间可写。 */
+  insertDiagram(kind: 'markmap' | 'mermaid', source: string): Promise<string> {
+    if ((kind !== 'markmap' && kind !== 'mermaid') || !source || !source.trim()) {
+      return Promise.reject(new Error('InvalidDiagramParameters'));
+    }
+    return new Promise<string>((resolve, reject) => {
+      if (this.rejectOnBridgeMissing(reject)) return;
+      this.whiteboard?.callHandler('room.insertDiagram', [kind, source, util.generateRandomUUID()],
+        (result: object | string | boolean | undefined) => {
+          if (this.rejectOnSdkError(result, reject)) return;
+          if (typeof result === 'string' && result.length > 0) {
+            resolve(result);
+          } else {
+            reject(new Error('Expected a nonempty string diagram identifier'));
+          }
+        });
+    });
+  }
+
   /**
    * 更新指定文字内容。
    */

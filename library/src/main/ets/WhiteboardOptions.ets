@@ -220,7 +220,7 @@ export interface AppliancePluginOptions {
  * Whiteboard 统一的配置项目
  */
 /** Candidate-room configuration contains no room credentials. Keep the actual Web node mounted. */
-export type BuiltinAppPreloadKind = 'Slide' | 'Presentation' | 'MediaPlayer' | 'DocsViewer';
+export type BuiltinAppPreloadKind = 'Slide' | 'Presentation' | 'Plyr' | 'Quill' | 'LittleBoard' | 'MediaPlayer' | 'DocsViewer';
 
 export interface WhiteboardSdkOptions {
   appIdentifier: string;
@@ -239,6 +239,8 @@ export interface WhiteboardSdkOptions {
   useMultiViews?: boolean;
   /** 启用教具功能，默认在入房后初始化，不触发预加载。 */
   enableAppliancePlugin?: boolean;
+  /** 启用 Mermaid 和 Markmap，默认 false，需要同时开启 enableAppliancePlugin。 */
+  enableApplianceDiagrams?: boolean;
   /** 显式提前准备教具探针及所需 Worker，默认 false；还需 enableAppliancePlugin 为 true。
    * mainThread 不准备 Worker；useSimple 省略/true 仅 Full，false 为 Full + Sub。
    */
@@ -311,6 +313,7 @@ export interface SdkOptions {
   userCursor?: boolean;
   disableNewPencilStroke: boolean;
   enableAppliancePlugin?: boolean;
+  enableApplianceDiagrams?: boolean;
   /** 显式提前准备教具探针及所需 Worker，默认 false；还需 enableAppliancePlugin 为 true。
    * mainThread 不准备 Worker；useSimple 省略/true 仅 Full，false 为 Full + Sub。
    */
