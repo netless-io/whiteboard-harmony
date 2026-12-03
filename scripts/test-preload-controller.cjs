@@ -1,6 +1,6 @@
 // Executes the real controller and option mapper with a controlled host transport.
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
-const ts=require(require.resolve('typescript',{paths:[path.join(__dirname,'../../Whiteboard-bridge')]}));
+const ts=require(require.resolve('typescript',{paths:[process.env.WHITEBOARD_BRIDGE_ROOT || path.join(__dirname,'../../Whiteboard-bridge')]}));
 const root=path.join(__dirname,'../library/src/main/ets');
 function load(name,runtime={}){
  const mod={exports:{}};

@@ -46,6 +46,7 @@ export class DsBridge {
   private webView: WebviewController;
   private dsInitBridge: DsInitBridge;
   private scope: LifecycleScope = new LifecycleScope();
+  private pendingDiagramCalls: Set<Callback<object>> = new Set();
   private state: string = 'idle';
   private initialized: boolean = false;
   private invalid: boolean = false;
@@ -597,6 +598,7 @@ export class DsBridge {
     if (this.closeCallbacks) { this.closeCallbacks.push(handler); return; }
     if (this.state === 'idle') { handler('{}' as ESObject); return; }
     this.state = 'closing'; this.closeCallbacks = [handler];
+    this.cancelDiagramCalls('Cancelled');
     this.cancelJoinDeadline();
     const pending = this.pending; this.pending = undefined; pending?.(this.error('Cancelled'));
     if (pending) this.cancelPreparation();
@@ -633,6 +635,7 @@ export class DsBridge {
   invalidate(): void {
     if (this.invalid) return;
     this.invalid = true; this.state = 'blocked'; this.ready = [];
+    this.cancelDiagramCalls('HostInvalid');
     this.slideDiagnostics?.cancel(new Error('HostInvalid'));
     this.cancelJoinDeadline();
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
@@ -676,6 +679,29 @@ export class DsBridge {
     return false;
   }
 
+  private cancelDiagramCalls(reason: string): void {
+    const pending = Array.from(this.pendingDiagramCalls);
+    pending.forEach((finish: Callback<object>) => finish(this.error(reason)));
+  }
+
+  private sendDiagram(args: ESObject[] | null, handler: Callback<object>): void {
+    let cancelSend: (() => void) | undefined;
+    let deadline: number | undefined;
+    const finish: Callback<object> = (value: object): void => {
+      if (!this.pendingDiagramCalls.delete(finish)) return;
+      if (deadline !== undefined) clearTimeout(deadline);
+      cancelSend?.();
+      handler(value);
+    };
+    this.pendingDiagramCalls.add(finish);
+    deadline = setTimeout(() => finish(this.error('DiagramTimeout')), 45000);
+    try {
+      cancelSend = this.send('room.insertDiagram', args, finish, () => finish(this.error('DiagramDispatchFailed')));
+    } catch (_) {
+      finish(this.error('DiagramDispatchFailed'));
+    }
+  }
+
   callHandler(method: string, args: ESObject[] | null, handler?: Callback<object>): void {
     if (method === 'sdk.joinRoom' && this.sdkOptions && args?.[0]) {
       this.initializeRoom(this.sdkOptions, args[0] as object, handler ?? (() => {})); return;
@@ -685,6 +711,7 @@ export class DsBridge {
     }
     if (method === 'room.disconnect') { this.leaveRoom(handler ?? (() => {})); return; }
     if (this.invalid || (this.state !== 'active' && this.state !== 'joining')) { handler?.(this.error('StaleScope')); return; }
+    if (method === 'room.insertDiagram' && handler) { this.sendDiagram(args, handler); return; }
     this.send(method, args, handler);
   }
 

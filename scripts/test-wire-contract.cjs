@@ -10,7 +10,7 @@ const bridgeRoot = process.env.WHITEBOARD_BRIDGE_ROOT || path.resolve(__dirname,
 const revision = process.env.WHITEBOARD_BRIDGE_REVISION;
 const ts = require(require.resolve('typescript', { paths: [bridgeRoot] }));
 const pinned = name => revision ? execFileSync('git', ['show', `${revision}:src/bridge/${name}.ts`], { cwd: bridgeRoot, encoding: 'utf8' }) : fs.readFileSync(path.join(bridgeRoot, 'src/bridge', name + '.ts'), 'utf8');
-const sources = Object.fromEntries(['index', 'Lifecycle', 'SDK', 'Room'].map(name => [name, pinned(name)]));
+const sources = Object.fromEntries(['index', 'Lifecycle', 'SDK', 'Room', 'RoomPreparation'].map(name => [name, pinned(name)]));
 const compile = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } }).outputText;
 const plain = value => JSON.parse(JSON.stringify(value));
 function optionImports(name) {
@@ -34,7 +34,7 @@ function declaration(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   return ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(ast);
 }
-function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
+function environment({ closeError, holdJoin = false, holdClose = false, failDiagramDispatch = false } = {}) {
   const wire = [], received = [], callbacks = [], timers = new Set(), roomLogs = [], closeReplies = [];
   const context = vm.createContext({ console, JSON, Promise, Date, Math, Error, Map, setTimeout(fn, delay) {
     if (!delay) { queueMicrotask(fn); return 0; }
@@ -74,6 +74,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     if (code.startsWith('window._handleMessageFromNative(')) {
       const call = JSON.parse(code.slice('window._handleMessageFromNative('.length, -1));
       wire.push({ direction: 'Native->Bridge', call });
+      if (failDiagramDispatch && call.method === 'room.insertDiagram') return Promise.reject(new Error('renderer unavailable'));
     } else {
       wire.push({ direction: 'Native->Bridge', script: code });
     }
@@ -96,21 +97,41 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     return { target: 'Slide', appId: 'slide-fixture', page: 2, pageCount: 12, scale: 1 };
   };
   context.window.manager = { addApp: async params => { received.push({ method: 'addApp', args: plain([params]) }); return 'slide-fixture'; } };
+  vm.runInContext(compile(declaration(sources.RoomPreparation, 'resolveBuiltinAppKind').replace(/^export /, '')), context);
   vm.runInContext(compile(declaration(sources.Room, 'addWindowApp') + '\n' + declaration(sources.Room, 'addAppAndRespond')), context);
   function handler(source, name) { return vm.runInContext(compile('globalThis.__selected = ' + member(source, name)), context), context.__selected; }
   let closeCount = 0;
+  let enableApplianceDiagrams = false;
   const joinReplies = [];
   const sdk = {
     getLifecycle: handler(sources.SDK, 'getLifecycle'),
     getSlideVolume: handler(sources.SDK, 'getSlideVolume'),
-    newWhiteSdk(options, cb) { received.push({ method: 'newWhiteSdk', args: plain([options]) }); cb('{}'); },
+    newWhiteSdk(options, cb) {
+      enableApplianceDiagrams = options.enableApplianceDiagrams === true;
+      received.push({ method: 'newWhiteSdk', args: plain([options]) });
+      cb('{}');
+    },
     joinRoom(options, cb) {
       received.push({ method: 'joinRoom', args: plain([options]) });
       const task = life.lifecycle.begin('room', life.currentScope(), cb);
       task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => { closeCount++; if (holdClose) await new Promise(resolve=>closeReplies.push(resolve)); if (closeError) throw new Error(closeError); task.object.phase = 'disconnected'; } };
       const complete = () => { task.settle(); life.lifecycle.activate(task, holdJoin ? JSON.stringify({ isWritable: true, observerId: 1, state: {} }) : '{}'); };
       if (holdJoin) joinReplies.push(complete); else complete();
-      life.inScope(task.scope, () => scoped.registerAsyn('room', Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp'].map(name => [name, handler(sources.Room, name)]))));
+      const room = {
+        phase: 'connected', isWritable: true,
+        state: { sceneState: { scenePath: '/fixture' }, cameraState: { centerX: 0, centerY: 0 } },
+        appliance: { async insertMarkmap(viewId, options) {
+          received.push({ method: 'insertMarkmap', args: plain([viewId, options]) });
+          return 'diagram-fixture';
+        } },
+      };
+      context.window.room = room;
+      context.diagramBridge = { room, enableApplianceDiagrams };
+      const insertDiagram = vm.runInContext(compile(
+        '(function() { return ' + member(sources.Room, 'insertDiagram') + '; }).call(diagramBridge)'), context);
+      const handlers = Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp']
+        .map(name => [name, handler(sources.Room, name)]));
+      life.inScope(task.scope, () => scoped.registerAsyn('room', { ...handlers, insertDiagram }));
     },
     leaveRoom: handler(sources.SDK, 'leaveRoom'),
     continueAfterLeaveFailure: handler(sources.SDK, 'continueAfterLeaveFailure'),
@@ -148,6 +169,47 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
 }
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test('diagram option and insertion preserve the SDK wire contract', async () => {
+  let evidence;
+  for (const enabled of [undefined, false, true]) {
+    const e = environment();
+    evidence = e;
+    await e.join({ enableAppliancePlugin: true, enableApplianceDiagrams: enabled });
+    const sdkOptions = e.received.find(entry => entry.method === 'newWhiteSdk').args[0];
+    assert.equal(Object.hasOwn(sdkOptions, 'enableApplianceDiagrams'), enabled !== undefined);
+    assert.equal(sdkOptions.enableApplianceDiagrams, enabled);
+    if (!enabled) {
+      await assert.rejects(e.controller.insertDiagram('markmap', '# Map'), /ApplianceDiagramsUnavailable/);
+      assert.equal(e.received.some(entry => entry.method === 'insertMarkmap'), false);
+      continue;
+    }
+    await assert.rejects(e.controller.insertDiagram('bad', '# Invalid'), /InvalidDiagramParameters/);
+    assert.equal(await e.controller.insertDiagram('markmap', '# Map'), 'diagram-fixture');
+    const payload = e.received.find(entry => entry.method === 'insertMarkmap').args;
+    assert.equal(payload[0], 'mainView');
+    assert.equal(payload[1].data, '# Map');
+    assert.match(payload[1].uuid, /^[a-f0-9-]{36}$/i);
+  }
+  return evidence;
+});
+test('diagram rejects once when the host is destroyed during insertion', async () => {
+  const e = environment();
+  await e.join({ enableAppliancePlugin: true, enableApplianceDiagrams: true });
+  let finish;
+  e.context.window.room.appliance.insertMarkmap = () => new Promise(resolve => { finish = resolve; });
+  const insertion = e.controller.insertDiagram('markmap', '# Map');
+  assert.equal(typeof finish, 'function');
+  e.native.destroy();
+  await assert.rejects(insertion, /HostInvalid/);
+  finish('late-diagram');
+  return e;
+});
+test('diagram rejects when the WebView fails to dispatch it', async () => {
+  const e = environment({ failDiagramDispatch: true });
+  await e.join({ enableAppliancePlugin: true, enableApplianceDiagrams: true });
+  await assert.rejects(e.controller.insertDiagram('markmap', '# Map'), /DiagramDispatchFailed/);
+  return e;
+});
 test('actionQueue preserves omission, false, and all scheduler options in real Native JSON', async () => {
   const e = environment();
   for (const actionQueue of [undefined, {enabled:false}, {drainTimeoutMs:1700}, {enabled:true,windowBytes:900000,

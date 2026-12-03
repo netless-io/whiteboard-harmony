@@ -1,0 +1,45 @@
+name: Harmony 1.x
+on:
+  pull_request:
+    branches: [release/1.x]
+  push:
+    branches: [release/1.x]
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read pinned Bridge revision
+        id: bridge
+        run: |
+          revision=$(awk '/^  commit: /{print $2}' carrot.yml)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: netless-io/Whiteboard-bridge
+          ref: ${{ steps.bridge.outputs.revision }}
+          path: .test-bridge
+      - run: yarn install --frozen-lockfile
+        working-directory: .test-bridge
+        env:
+          CYPRESS_INSTALL_BINARY: 0
+      - name: Check Bridge marker and contracts
+        env:
+          WHITEBOARD_BRIDGE_ROOT: ${{ github.workspace }}/.test-bridge
+          BRIDGE_REVISION: ${{ steps.bridge.outputs.revision }}
+        run: |
+          assets=library/src/main/resources/rawfile/whiteboard
+          [[ -f "$assets/${BRIDGE_REVISION:0:7}" && ! -s "$assets/${BRIDGE_REVISION:0:7}" ]]
+          grep -Fx "Whiteboard-bridge $BRIDGE_REVISION" "$assets/bridge-source.txt"
+          node scripts/test-wire-contract.cjs
+          node scripts/test-api-return-contract.cjs
+          node scripts/test-preload-controller.cjs
+          node scripts/test-lifecycle-owner.cjs
