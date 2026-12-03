@@ -130,7 +130,11 @@ publish_har() {
     echo "Publishing stable package ${version}"
   fi
 
-  "${ohpm}" publish "${LIBRARY_HAR}"
+  if [[ "${version}" == *-beta.* ]]; then
+    "${ohpm}" publish --tag beta "${LIBRARY_HAR}"
+  else
+    "${ohpm}" publish "${LIBRARY_HAR}"
+  fi
 }
 
 main() {
