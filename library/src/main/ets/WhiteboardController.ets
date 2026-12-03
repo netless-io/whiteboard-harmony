@@ -516,6 +516,21 @@ export class WhiteboardController {
     });
   }
 
+  /** Reads the current length of the local upload queue. */
+  getIllusionQueueLength(): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
+      if (this.rejectOnBridgeMissing(reject)) return;
+      this.whiteboard?.callHandler("room.getIllusionQueueLength", [], (result: ESObject) => {
+        if (this.rejectOnSdkError(result, reject)) return;
+        if (typeof result === 'number' && Number.isSafeInteger(result) && result >= 0) {
+          resolve(result);
+        } else {
+          reject(new Error('Invalid illusion queue length'));
+        }
+      });
+    });
+  }
+
   /**
    * 获取房间的用户列表。
    *

@@ -11,6 +11,35 @@ import {
 } from './Types';
 import { SDKError } from './SDKError';
 
+/** Status values are warning, recovered and session-reset. */
+export interface IllusionQueuePressureEvent {
+  status: string;
+  length: number;
+  generation: number;
+}
+
+export interface ActionQueueErrorEvent {
+  generation: number;
+  reason: string;
+  message: string;
+  frameId?: number;
+  requiredScopeCount?: number;
+  availableScopeCount?: number;
+  networkState?: string;
+}
+
+export interface ActionFrameResultEvent {
+  generation: number;
+  status: string;
+  delivery: string;
+  timestamp: number;
+  taskId?: number;
+  frameId?: number;
+  reason?: string;
+  networkState?: string;
+  restored?: boolean;
+}
+
 export type BackgroundImageSource = 'appliance' | 'whiteSdk';
 
 /** One completion of configured optional preparation; not room readiness. */
@@ -58,6 +87,27 @@ export class WhiteboardCallbacks {
   audioEffectBridge?: SlideAudioEffectBridge;
   audioMixerBridge?: SlideAudioMixerBridge;
   onPcmDataUpdate?: (samples: number[]) => void;
+  onIllusionQueuePressure?: (event: IllusionQueuePressureEvent) => void;
+
+  setOnIllusionQueuePressure(callback: (event: IllusionQueuePressureEvent) => void): WhiteboardCallbacks {
+    this.onIllusionQueuePressure = callback;
+    return this;
+  }
+
+  onActionQueueError?: (event: ActionQueueErrorEvent) => void;
+
+  setOnActionQueueError(callback: (event: ActionQueueErrorEvent) => void): WhiteboardCallbacks {
+    this.onActionQueueError = callback;
+    return this;
+  }
+
+  onActionFrameResult?: (event: ActionFrameResultEvent) => void;
+
+  setOnActionFrameResult(callback: (event: ActionFrameResultEvent) => void): WhiteboardCallbacks {
+    this.onActionFrameResult = callback;
+    return this;
+  }
+
   onRoomInitializationProgress?: (event: RoomInitializationProgressEvent) => void;
 
   setOnRoomInitializationProgress(callback: (event: RoomInitializationProgressEvent) => void): WhiteboardCallbacks {

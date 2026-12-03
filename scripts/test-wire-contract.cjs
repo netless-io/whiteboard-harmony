@@ -95,6 +95,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     if (options.target === 'error') throw new Error('page lookup failed');
     return { target: 'Slide', appId: 'slide-fixture', page: 2, pageCount: 12, scale: 1 };
   };
+  context.room = { getIllusionQueueLength: () => 0 };
   context.window.manager = { addApp: async params => { received.push({ method: 'addApp', args: plain([params]) }); return 'slide-fixture'; } };
   vm.runInContext(compile(declaration(sources.Room, 'addWindowApp') + '\n' + declaration(sources.Room, 'addAppAndRespond')), context);
   function handler(source, name) { return vm.runInContext(compile('globalThis.__selected = ' + member(source, name)), context), context.__selected; }
@@ -110,19 +111,21 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
       task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => { closeCount++; if (holdClose) await new Promise(resolve=>closeReplies.push(resolve)); if (closeError) throw new Error(closeError); task.object.phase = 'disconnected'; } };
       const complete = () => { task.settle(); life.lifecycle.activate(task, holdJoin ? JSON.stringify({ isWritable: true, observerId: 1, state: {} }) : '{}'); };
       if (holdJoin) joinReplies.push(complete); else complete();
-      life.inScope(task.scope, () => scoped.registerAsyn('room', Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp'].map(name => [name, handler(sources.Room, name)]))));
+      life.inScope(task.scope, () => scoped.registerAsyn('room', Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp', 'getIllusionQueueLength'].map(name => [name, handler(sources.Room, name)]))));
     },
     leaveRoom: handler(sources.SDK, 'leaveRoom'),
     continueAfterLeaveFailure: handler(sources.SDK, 'continueAfterLeaveFailure'),
   };
   scoped.registerAsyn('sdk', sdk);
-  const { SdkJsInterface } = requireModule('./JsInterfaces');
+  const { SdkJsInterface, RoomJsInterface } = requireModule('./JsInterfaces');
   const { WhiteboardCallbacks } = requireModule('./WhiteboardCallbacks');
   const nativeCallbacks = new WhiteboardCallbacks()
+    .setOnIllusionQueuePressure(event => callbacks.push(['pressure', plain(event)]))
     .setOnSlidePageStateChanged((...args) => callbacks.push(['slide', ...args]))
     .setOnUnifiedPageStateChange(value => callbacks.push(['unified', plain(value)]));
   const sdkInterface = new SdkJsInterface(nativeCallbacks);
   native.addJavascriptObject(sdkInterface, 'sdk');
+  native.addJavascriptObject(new RoomJsInterface(nativeCallbacks), 'room');
   const callbackSource = revision
     ? execFileSync('git', ['show', `${revision}:src/native/SDKCallbackHandler.ts`], { cwd: bridgeRoot, encoding: 'utf8' })
     : fs.readFileSync(path.join(bridgeRoot, 'src/native/SDKCallbackHandler.ts'), 'utf8');
@@ -320,6 +323,28 @@ test('actual pinned Room handlers preserve page command, rejection, query and ad
   assert.ok(!Object.hasOwn(param.attributes, 'originSize'));
   await assert.rejects(e.controller.getPageState({ target: 'error' }), /page lookup failed.*jsStack/s);
   await e.controller.disconnect(); return e;
+});
+test('queue length and pressure traverse the scoped Native transport', async () => {
+  const e = environment(); await e.join();
+  const scope = plain(e.native.scope);
+  const emit = (scope, status, length) => e.scoped.scopedCall(scope)('room.fireIllusionQueuePressure',
+    JSON.stringify({ status, length, generation: 4 }));
+  assert.equal(await e.controller.getIllusionQueueLength(), 0);
+  e.context.room.getIllusionQueueLength = () => 700;
+  assert.equal(await e.controller.getIllusionQueueLength(), 700);
+  emit(scope, 'warning', 700);
+  emit({ ...scope, generation: 0 }, 'warning', 700);
+  emit({ ...scope, generation: scope.generation + 1 }, 'warning', 700);
+  emit({ ...scope, documentId: 'stale' }, 'recovered', 100);
+  emit(scope, 'recovered', 100);
+  assert.deepEqual(e.callbacks, [
+    ['pressure', { status: 'warning', length: 700, generation: 4 }],
+    ['pressure', { status: 'recovered', length: 100, generation: 4 }]
+  ]);
+  await e.controller.disconnect();
+  emit(scope, 'session-reset', 0);
+  assert.equal(e.callbacks.length, 2);
+  return e;
 });
 test('real event envelopes decode string/object payload and ignore old generation/document', async () => {
   const e = environment(); await e.join();

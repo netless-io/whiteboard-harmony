@@ -3,6 +3,9 @@ export { Whiteboard } from './src/main/ets/Whiteboard'
 export {
   ApplianceInitLoadingChangeEvent,
   RoomInitializationProgressEvent,
+  IllusionQueuePressureEvent,
+  ActionQueueErrorEvent,
+  ActionFrameResultEvent,
   BackgroundImageLoadEvent,
   BackgroundImageSource,
   WhiteboardCallbacks,

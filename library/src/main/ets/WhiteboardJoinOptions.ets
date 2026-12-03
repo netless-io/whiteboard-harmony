@@ -18,6 +18,7 @@ export function buildRoomOptions(options: WhiteboardRoomOptions): RoomOptions {
     undoCacheScenesCount: options.undoCacheScenesCount,
     windowParams: options.windowParams,
     appliancePluginOptions: options.appliancePluginOptions,
+    enableActionFrameResult: options.enableActionFrameResult,
     actionQueue: options.actionQueue === undefined ? undefined : {
       enabled: options.actionQueue.enabled ?? true,
       windowBytes: options.actionQueue.windowBytes,

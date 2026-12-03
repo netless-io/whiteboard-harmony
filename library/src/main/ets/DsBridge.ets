@@ -323,6 +323,11 @@ export class DsBridge {
       } else if (args.data && nameStr[0] !== '_dsb') {
         const envelope = args.data as ESObject as LifecycleEnvelope;
         if (!this.matches(envelope.scope) || this.invalid) return JSON.stringify(ret);
+        const isRoomQueueEvent: boolean = nameStr[0] === 'room' &&
+          (nameStr[1] === 'fireIllusionQueuePressure' || nameStr[1] === 'fireActionQueueError' ||
+            nameStr[1] === 'fireActionFrameResult');
+        if (isRoomQueueEvent && (!envelope.scope || envelope.scope.generation === 0 ||
+          this.state === 'idle')) return JSON.stringify(ret);
         if (nameStr[0] === 'sdk' && nameStr[1] === 'roomInitializationProgress' &&
           (!envelope.scope || envelope.scope.generation === 0 || (this.state !== 'joining' && this.state !== 'active'))) return JSON.stringify(ret);
         callbackScope = envelope.scope;

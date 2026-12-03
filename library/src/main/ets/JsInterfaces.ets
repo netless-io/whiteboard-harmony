@@ -11,6 +11,9 @@ import {
 } from './Types';
 import {
   RoomInitializationProgressEvent,
+  IllusionQueuePressureEvent,
+  ActionQueueErrorEvent,
+  ActionFrameResultEvent,
   ApplianceInitLoadingChangeEvent,
   BackgroundImageLoadEvent,
   WhiteboardCallbacks,
@@ -252,6 +255,10 @@ export class SdkJsInterface {
   };
 }
 
+function isQueueInteger(value?: number): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export class RoomJsInterface {
   private callbacks?: WhiteboardCallbacks;
 
@@ -284,6 +291,36 @@ export class RoomJsInterface {
       this.callbacks?.onHighFrequencyEvent?.(events);
     }
   };
+  fireIllusionQueuePressure = (input: string): void => {
+    const event = parseJsonOrNull<IllusionQueuePressureEvent>(input);
+    if (event && isQueueInteger(event.generation) && typeof event.status === "string" && isQueueInteger(event.length)) {
+      this.callbacks?.onIllusionQueuePressure?.(event);
+    }
+  };
+
+  fireActionQueueError = (input: string): void => {
+    const event = parseJsonOrNull<ActionQueueErrorEvent>(input);
+    if (event && isQueueInteger(event.generation) && typeof event.reason === "string" && typeof event.message === "string") {
+      if (!(isQueueInteger(event.frameId))) event.frameId = undefined;
+      if (!(isQueueInteger(event.requiredScopeCount))) event.requiredScopeCount = undefined;
+      if (!(isQueueInteger(event.availableScopeCount))) event.availableScopeCount = undefined;
+      if (!(typeof event.networkState === "string")) event.networkState = undefined;
+      this.callbacks?.onActionQueueError?.(event);
+    }
+  };
+
+  fireActionFrameResult = (input: string): void => {
+    const event = parseJsonOrNull<ActionFrameResultEvent>(input);
+    if (event && isQueueInteger(event.generation) && typeof event.status === "string" && typeof event.delivery === "string" && isQueueInteger(event.timestamp)) {
+      if (!(isQueueInteger(event.frameId))) event.frameId = undefined;
+      if (!(isQueueInteger(event.taskId))) event.taskId = undefined;
+      if (!(typeof event.reason === "string")) event.reason = undefined;
+      if (!(typeof event.networkState === "string")) event.networkState = undefined;
+      if (!(typeof event.restored === "boolean")) event.restored = undefined;
+      this.callbacks?.onActionFrameResult?.(event);
+    }
+  };
+
   firePhaseChanged = (args: string): void => {
     Logger.info("Phase changed " + args);
     const phase = toRoomPhase(args)
