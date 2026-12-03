@@ -692,8 +692,9 @@ export class DsBridge {
     }
     if (method === 'room.disconnect') { this.leaveRoom(handler ?? (() => {})); return; }
     if (this.invalid || (this.state !== 'active' && this.state !== 'joining')) { handler?.(this.error('StaleScope')); return; }
-    if (method === 'room.getIllusionQueueLength' && !this.supportsIllusionQueueLength) {
-      handler?.(this.error('UnsupportedBridgeMethod')); return;
+    if (method === 'room.getIllusionQueueLength') {
+      if (this.scope.documentId.length === 0) { handler?.(this.error('StaleScope')); return; }
+      if (!this.supportsIllusionQueueLength) { handler?.(this.error('UnsupportedBridgeMethod')); return; }
     }
     this.send(method, args, handler);
   }

@@ -326,6 +326,15 @@ test('actual pinned Room handlers preserve page command, rejection, query and ad
   await assert.rejects(e.controller.getPageState({ target: 'error' }), /page lookup failed.*jsStack/s);
   await e.controller.disconnect(); return e;
 });
+test('queue query during the initial handshake reports stale scope', async () => {
+  const e = environment();
+  e.native.state = 'joining';
+  assert.equal(e.native.scope.documentId, '');
+  await assert.rejects(e.controller.getIllusionQueueLength(), /StaleScope/);
+  assert(!e.wire.some(item => item.call?.method === 'room.getIllusionQueueLength'));
+  return e;
+});
+
 test('old Bridge returns unsupported without calling the missing query', async () => {
   const e = environment({ oldBridge: true }); await e.join();
   await assert.rejects(e.controller.getIllusionQueueLength(), /UnsupportedBridgeMethod/);
