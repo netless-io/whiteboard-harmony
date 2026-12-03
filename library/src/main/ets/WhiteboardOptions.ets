@@ -279,6 +279,8 @@ export interface WhiteboardRoomOptions {
   windowParams?: WindowParams;
   appliancePluginOptions?: AppliancePluginOptions;
   actionQueue?: ActionQueueOptions;
+  /** Opt in to per-frame upload results. Disabled by default. */
+  enableActionFrameResult?: boolean;
 }
 /** Existing automatic-join integrations stay source compatible. */
 export interface WhiteboardOptions extends WhiteboardSdkOptions, WhiteboardRoomOptions {
@@ -339,4 +341,6 @@ export interface RoomOptions {
   windowParams?: WindowParams;
   appliancePluginOptions?: AppliancePluginOptions;
   actionQueue?: ActionQueueOptions;
+  /** Opt in to per-frame upload results. Disabled by default. */
+  enableActionFrameResult?: boolean;
 }

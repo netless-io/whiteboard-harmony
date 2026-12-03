@@ -24,7 +24,7 @@ export class LifecycleScope {
 class LifecycleMarker { __whiteScope: LifecycleScope = new LifecycleScope(); }
 class LifecycleEnvelope { scope: LifecycleScope = new LifecycleScope(); value?: ESObject; }
 class LifecycleState { state: string = ''; }
-class LifecycleDocument { documentId: string = ''; }
+class LifecycleDocument { documentId: string = ''; supportsIllusionQueueLength?: boolean; }
 class LifecycleErrorInfo { message: string = ''; }
 class LifecycleErrorResult { __error: LifecycleErrorInfo = new LifecycleErrorInfo(); }
 class NativeCompletionHandler {
@@ -48,6 +48,7 @@ export class DsBridge {
   private scope: LifecycleScope = new LifecycleScope();
   private state: string = 'idle';
   private initialized: boolean = false;
+  private supportsIllusionQueueLength: boolean = false;
   private invalid: boolean = false;
   private destroyed: boolean = false;
   private navigationInvalid: boolean = false;
@@ -86,7 +87,7 @@ export class DsBridge {
     this.slideDiagnostics?.reset();
     if (this.identity && DsBridge.owners.get(this.identity) === this) DsBridge.owners.delete(this.identity);
     this.identity = undefined;
-    this.scope.documentId = ''; this.scope.generation++;
+    this.scope.documentId = ''; this.supportsIllusionQueueLength = false; this.scope.generation++;
     this.state = 'idle'; this.initialized = false;
     this.closeResult = undefined; this.closeCallbacks = undefined; this.ready = [];
     this.cancelPreparation(); this.dsInitBridge.invalidate();
@@ -216,6 +217,7 @@ export class DsBridge {
         const document = JSON.parse((result as LifecycleEnvelope).value as string) as LifecycleDocument;
         if (!document.documentId) { this.finishPreparation(this.error('InvalidHandshake')); return; }
         this.scope.documentId = document.documentId;
+        this.supportsIllusionQueueLength = document.supportsIllusionQueueLength === true;
       } catch (_) { this.finishPreparation(this.error('InvalidHandshake')); return; }
       const queued: (() => void)[] = this.ready; this.ready = []; queued.forEach((work: () => void) => work());
       setup();
@@ -323,6 +325,11 @@ export class DsBridge {
       } else if (args.data && nameStr[0] !== '_dsb') {
         const envelope = args.data as ESObject as LifecycleEnvelope;
         if (!this.matches(envelope.scope) || this.invalid) return JSON.stringify(ret);
+        const isRoomQueueEvent: boolean = nameStr[0] === 'room' &&
+          (nameStr[1] === 'fireIllusionQueuePressure' || nameStr[1] === 'fireActionQueueError' ||
+            nameStr[1] === 'fireActionFrameResult');
+        if (isRoomQueueEvent && (!envelope.scope || envelope.scope.generation === 0 ||
+          this.state === 'idle')) return JSON.stringify(ret);
         if (nameStr[0] === 'sdk' && nameStr[1] === 'roomInitializationProgress' &&
           (!envelope.scope || envelope.scope.generation === 0 || (this.state !== 'joining' && this.state !== 'active'))) return JSON.stringify(ret);
         callbackScope = envelope.scope;
@@ -685,6 +692,10 @@ export class DsBridge {
     }
     if (method === 'room.disconnect') { this.leaveRoom(handler ?? (() => {})); return; }
     if (this.invalid || (this.state !== 'active' && this.state !== 'joining')) { handler?.(this.error('StaleScope')); return; }
+    if (method === 'room.getIllusionQueueLength') {
+      if (this.scope.documentId.length === 0) { handler?.(this.error('StaleScope')); return; }
+      if (!this.supportsIllusionQueueLength) { handler?.(this.error('UnsupportedBridgeMethod')); return; }
+    }
     this.send(method, args, handler);
   }
 

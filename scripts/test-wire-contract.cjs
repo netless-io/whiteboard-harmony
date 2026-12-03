@@ -34,7 +34,7 @@ function declaration(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   return ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(ast);
 }
-function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
+function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false } = {}) {
   const wire = [], received = [], callbacks = [], timers = new Set(), roomLogs = [], closeReplies = [];
   const context = vm.createContext({ console, JSON, Promise, Date, Math, Error, Map, setTimeout(fn, delay) {
     if (!delay) { queueMicrotask(fn); return 0; }
@@ -95,13 +95,14 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     if (options.target === 'error') throw new Error('page lookup failed');
     return { target: 'Slide', appId: 'slide-fixture', page: 2, pageCount: 12, scale: 1 };
   };
+  context.room = { getIllusionQueueLength: () => 0 };
   context.window.manager = { addApp: async params => { received.push({ method: 'addApp', args: plain([params]) }); return 'slide-fixture'; } };
   vm.runInContext(compile(declaration(sources.Room, 'addWindowApp') + '\n' + declaration(sources.Room, 'addAppAndRespond')), context);
   function handler(source, name) { return vm.runInContext(compile('globalThis.__selected = ' + member(source, name)), context), context.__selected; }
   let closeCount = 0;
   const joinReplies = [];
   const sdk = {
-    getLifecycle: handler(sources.SDK, 'getLifecycle'),
+    getLifecycle: oldBridge ? cb => cb(JSON.stringify({documentId: life.documentId})) : handler(sources.SDK, 'getLifecycle'),
     getSlideVolume: handler(sources.SDK, 'getSlideVolume'),
     newWhiteSdk(options, cb) { received.push({ method: 'newWhiteSdk', args: plain([options]) }); cb('{}'); },
     joinRoom(options, cb) {
@@ -110,19 +111,23 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
       task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => { closeCount++; if (holdClose) await new Promise(resolve=>closeReplies.push(resolve)); if (closeError) throw new Error(closeError); task.object.phase = 'disconnected'; } };
       const complete = () => { task.settle(); life.lifecycle.activate(task, holdJoin ? JSON.stringify({ isWritable: true, observerId: 1, state: {} }) : '{}'); };
       if (holdJoin) joinReplies.push(complete); else complete();
-      life.inScope(task.scope, () => scoped.registerAsyn('room', Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp'].map(name => [name, handler(sources.Room, name)]))));
+      life.inScope(task.scope, () => scoped.registerAsyn('room', Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp', 'getIllusionQueueLength'].map(name => [name, handler(sources.Room, name)]))));
     },
     leaveRoom: handler(sources.SDK, 'leaveRoom'),
     continueAfterLeaveFailure: handler(sources.SDK, 'continueAfterLeaveFailure'),
   };
   scoped.registerAsyn('sdk', sdk);
-  const { SdkJsInterface } = requireModule('./JsInterfaces');
+  const { SdkJsInterface, RoomJsInterface } = requireModule('./JsInterfaces');
   const { WhiteboardCallbacks } = requireModule('./WhiteboardCallbacks');
   const nativeCallbacks = new WhiteboardCallbacks()
+    .setOnIllusionQueuePressure(event => callbacks.push(['pressure', plain(event)]))
+    .setOnActionQueueError(event => callbacks.push(['queue-error', plain(event)]))
+    .setOnActionFrameResult(event => callbacks.push(['queue-frame', plain(event)]))
     .setOnSlidePageStateChanged((...args) => callbacks.push(['slide', ...args]))
     .setOnUnifiedPageStateChange(value => callbacks.push(['unified', plain(value)]));
   const sdkInterface = new SdkJsInterface(nativeCallbacks);
   native.addJavascriptObject(sdkInterface, 'sdk');
+  native.addJavascriptObject(new RoomJsInterface(nativeCallbacks), 'room');
   const callbackSource = revision
     ? execFileSync('git', ['show', `${revision}:src/native/SDKCallbackHandler.ts`], { cwd: bridgeRoot, encoding: 'utf8' })
     : fs.readFileSync(path.join(bridgeRoot, 'src/native/SDKCallbackHandler.ts'), 'utf8');
@@ -320,6 +325,66 @@ test('actual pinned Room handlers preserve page command, rejection, query and ad
   assert.ok(!Object.hasOwn(param.attributes, 'originSize'));
   await assert.rejects(e.controller.getPageState({ target: 'error' }), /page lookup failed.*jsStack/s);
   await e.controller.disconnect(); return e;
+});
+test('queue query during the initial handshake reports stale scope', async () => {
+  const e = environment();
+  e.native.state = 'joining';
+  assert.equal(e.native.scope.documentId, '');
+  await assert.rejects(e.controller.getIllusionQueueLength(), /StaleScope/);
+  assert(!e.wire.some(item => item.call?.method === 'room.getIllusionQueueLength'));
+  return e;
+});
+
+test('old Bridge returns unsupported without calling the missing query', async () => {
+  const e = environment({ oldBridge: true }); await e.join();
+  await assert.rejects(e.controller.getIllusionQueueLength(), /UnsupportedBridgeMethod/);
+  assert(!e.wire.some(item => item.call?.method === 'room.getIllusionQueueLength'));
+  await e.controller.disconnect();
+  return e;
+});
+
+for (const blocked of [false, true]) {
+  test('queue callbacks keep the closing or blocked owner and drop stale events ' + blocked, async () => {
+    const e = environment({ holdClose: true, closeError: blocked ? 'drain timeout' : undefined }); await e.join();
+    const scope = plain(e.native.scope);
+    const closing = e.controller.disconnect().catch(error => error);
+    for(let spins=0; !e.closeReplies.length && spins<30; spins++) await Promise.resolve();
+    assert.equal(e.closeReplies.length, 1);
+    if (blocked) { e.closeReplies[0](); await closing; }
+    const emit = e.scoped.scopedCall(scope);
+    emit('room.fireIllusionQueuePressure', JSON.stringify({ status:'recovered', length:100, generation:4 }));
+    emit('room.fireActionQueueError', JSON.stringify({ reason:'send-failed', message:'failure', generation:4, frameId:0 }));
+    emit('room.fireActionFrameResult', JSON.stringify({ status:'acked', delivery:'acked', generation:4, timestamp:0, restored:false }));
+    assert.equal(e.callbacks.length, 3);
+    assert.equal(e.callbacks[1][1].frameId, 0);
+    assert.equal(e.callbacks[2][1].restored, false);
+    e.scoped.scopedCall({...scope, documentId:'stale'})('room.fireActionFrameResult', '{}');
+    assert.equal(e.callbacks.length, 3);
+    if (!blocked) { e.closeReplies[0](); await closing; }
+    return e;
+  });
+}
+test('queue length and pressure traverse the scoped Native transport', async () => {
+  const e = environment(); await e.join();
+  const scope = plain(e.native.scope);
+  const emit = (scope, status, length) => e.scoped.scopedCall(scope)('room.fireIllusionQueuePressure',
+    JSON.stringify({ status, length, generation: 4 }));
+  assert.equal(await e.controller.getIllusionQueueLength(), 0);
+  e.context.room.getIllusionQueueLength = () => 700;
+  assert.equal(await e.controller.getIllusionQueueLength(), 700);
+  emit(scope, 'warning', 700);
+  emit({ ...scope, generation: 0 }, 'warning', 700);
+  emit({ ...scope, generation: scope.generation + 1 }, 'warning', 700);
+  emit({ ...scope, documentId: 'stale' }, 'recovered', 100);
+  emit(scope, 'recovered', 100);
+  assert.deepEqual(e.callbacks, [
+    ['pressure', { status: 'warning', length: 700, generation: 4 }],
+    ['pressure', { status: 'recovered', length: 100, generation: 4 }]
+  ]);
+  await e.controller.disconnect();
+  emit(scope, 'session-reset', 0);
+  assert.equal(e.callbacks.length, 2);
+  return e;
 });
 test('real event envelopes decode string/object payload and ignore old generation/document', async () => {
   const e = environment(); await e.join();

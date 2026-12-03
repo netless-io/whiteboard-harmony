@@ -11,6 +11,9 @@ import {
 } from './Types';
 import {
   RoomInitializationProgressEvent,
+  IllusionQueuePressureEvent,
+  ActionQueueErrorEvent,
+  ActionFrameResultEvent,
   ApplianceInitLoadingChangeEvent,
   BackgroundImageLoadEvent,
   WhiteboardCallbacks,
@@ -252,6 +255,10 @@ export class SdkJsInterface {
   };
 }
 
+function isQueueInteger(value?: number): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export class RoomJsInterface {
   private callbacks?: WhiteboardCallbacks;
 
@@ -284,6 +291,41 @@ export class RoomJsInterface {
       this.callbacks?.onHighFrequencyEvent?.(events);
     }
   };
+  fireIllusionQueuePressure = (input: string): void => {
+    const event = parseJsonOrNull<IllusionQueuePressureEvent>(input);
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    if (!isQueueInteger(event.generation) || typeof event.status !== "string" || !isQueueInteger(event.length)) return;
+    this.callbacks?.onIllusionQueuePressure?.({ generation: event.generation, status: event.status, length: event.length });
+  };
+
+  fireActionQueueError = (input: string): void => {
+    const event = parseJsonOrNull<ActionQueueErrorEvent>(input);
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    if (!isQueueInteger(event.generation) || typeof event.reason !== "string" || typeof event.message !== "string") return;
+    this.callbacks?.onActionQueueError?.({
+      generation: event.generation, reason: event.reason, message: event.message,
+      frameId: isQueueInteger(event.frameId) ? event.frameId : undefined,
+      requiredScopeCount: isQueueInteger(event.requiredScopeCount) ? event.requiredScopeCount : undefined,
+      availableScopeCount: isQueueInteger(event.availableScopeCount) ? event.availableScopeCount : undefined,
+      networkState: typeof event.networkState === "string" ? event.networkState : undefined
+    });
+  };
+
+  fireActionFrameResult = (input: string): void => {
+    const event = parseJsonOrNull<ActionFrameResultEvent>(input);
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    if (!isQueueInteger(event.generation) || typeof event.status !== "string" ||
+      typeof event.delivery !== "string" || !isQueueInteger(event.timestamp)) return;
+    this.callbacks?.onActionFrameResult?.({
+      generation: event.generation, status: event.status, delivery: event.delivery, timestamp: event.timestamp,
+      frameId: isQueueInteger(event.frameId) ? event.frameId : undefined,
+      taskId: isQueueInteger(event.taskId) ? event.taskId : undefined,
+      reason: typeof event.reason === "string" ? event.reason : undefined,
+      networkState: typeof event.networkState === "string" ? event.networkState : undefined,
+      restored: typeof event.restored === "boolean" ? event.restored : undefined
+    });
+  };
+
   firePhaseChanged = (args: string): void => {
     Logger.info("Phase changed " + args);
     const phase = toRoomPhase(args)
