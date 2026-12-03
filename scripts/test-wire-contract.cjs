@@ -34,7 +34,7 @@ function declaration(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   return ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(ast);
 }
-function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
+function environment({ closeError, holdJoin = false, holdClose = false, failDiagramDispatch = false } = {}) {
   const wire = [], received = [], callbacks = [], timers = new Set(), roomLogs = [], closeReplies = [];
   const context = vm.createContext({ console, JSON, Promise, Date, Math, Error, Map, setTimeout(fn, delay) {
     if (!delay) { queueMicrotask(fn); return 0; }
@@ -74,6 +74,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
     if (code.startsWith('window._handleMessageFromNative(')) {
       const call = JSON.parse(code.slice('window._handleMessageFromNative('.length, -1));
       wire.push({ direction: 'Native->Bridge', call });
+      if (failDiagramDispatch && call.method === 'room.insertDiagram') return Promise.reject(new Error('renderer unavailable'));
     } else {
       wire.push({ direction: 'Native->Bridge', script: code });
     }
@@ -190,6 +191,24 @@ test('diagram option and insertion preserve the SDK wire contract', async () => 
     assert.match(payload[1].uuid, /^[a-f0-9-]{36}$/i);
   }
   return evidence;
+});
+test('diagram rejects once when the host is destroyed during insertion', async () => {
+  const e = environment();
+  await e.join({ enableAppliancePlugin: true, enableApplianceDiagrams: true });
+  let finish;
+  e.context.window.room.appliance.insertMarkmap = () => new Promise(resolve => { finish = resolve; });
+  const insertion = e.controller.insertDiagram('markmap', '# Map');
+  assert.equal(typeof finish, 'function');
+  e.native.destroy();
+  await assert.rejects(insertion, /HostInvalid/);
+  finish('late-diagram');
+  return e;
+});
+test('diagram rejects when the WebView fails to dispatch it', async () => {
+  const e = environment({ failDiagramDispatch: true });
+  await e.join({ enableAppliancePlugin: true, enableApplianceDiagrams: true });
+  await assert.rejects(e.controller.insertDiagram('markmap', '# Map'), /DiagramDispatchFailed/);
+  return e;
 });
 test('actionQueue preserves omission, false, and all scheduler options in real Native JSON', async () => {
   const e = environment();
