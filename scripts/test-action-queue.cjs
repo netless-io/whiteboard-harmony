@@ -2,7 +2,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const bridge = process.env.WHITEBOARD_BRIDGE_ROOT || path.resolve(__dirname, '../../whiteboard-bridge');
+const bridge = process.env.WHITEBOARD_BRIDGE_ROOT || [
+  '../../Whiteboard-bridge', '../../whiteboard-bridge'
+].map(candidate => path.resolve(__dirname, candidate)).find(candidate => fs.existsSync(path.join(candidate, 'node_modules', 'typescript')));
 const ts = require(require.resolve('typescript', { paths: [bridge] }));
 
 function load(name, required = {}) {

@@ -293,32 +293,37 @@ export class RoomJsInterface {
   };
   fireIllusionQueuePressure = (input: string): void => {
     const event = parseJsonOrNull<IllusionQueuePressureEvent>(input);
-    if (event && isQueueInteger(event.generation) && typeof event.status === "string" && isQueueInteger(event.length)) {
-      this.callbacks?.onIllusionQueuePressure?.(event);
-    }
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    if (!isQueueInteger(event.generation) || typeof event.status !== "string" || !isQueueInteger(event.length)) return;
+    this.callbacks?.onIllusionQueuePressure?.({ generation: event.generation, status: event.status, length: event.length });
   };
 
   fireActionQueueError = (input: string): void => {
     const event = parseJsonOrNull<ActionQueueErrorEvent>(input);
-    if (event && isQueueInteger(event.generation) && typeof event.reason === "string" && typeof event.message === "string") {
-      if (!(isQueueInteger(event.frameId))) event.frameId = undefined;
-      if (!(isQueueInteger(event.requiredScopeCount))) event.requiredScopeCount = undefined;
-      if (!(isQueueInteger(event.availableScopeCount))) event.availableScopeCount = undefined;
-      if (!(typeof event.networkState === "string")) event.networkState = undefined;
-      this.callbacks?.onActionQueueError?.(event);
-    }
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    if (!isQueueInteger(event.generation) || typeof event.reason !== "string" || typeof event.message !== "string") return;
+    this.callbacks?.onActionQueueError?.({
+      generation: event.generation, reason: event.reason, message: event.message,
+      frameId: isQueueInteger(event.frameId) ? event.frameId : undefined,
+      requiredScopeCount: isQueueInteger(event.requiredScopeCount) ? event.requiredScopeCount : undefined,
+      availableScopeCount: isQueueInteger(event.availableScopeCount) ? event.availableScopeCount : undefined,
+      networkState: typeof event.networkState === "string" ? event.networkState : undefined
+    });
   };
 
   fireActionFrameResult = (input: string): void => {
     const event = parseJsonOrNull<ActionFrameResultEvent>(input);
-    if (event && isQueueInteger(event.generation) && typeof event.status === "string" && typeof event.delivery === "string" && isQueueInteger(event.timestamp)) {
-      if (!(isQueueInteger(event.frameId))) event.frameId = undefined;
-      if (!(isQueueInteger(event.taskId))) event.taskId = undefined;
-      if (!(typeof event.reason === "string")) event.reason = undefined;
-      if (!(typeof event.networkState === "string")) event.networkState = undefined;
-      if (!(typeof event.restored === "boolean")) event.restored = undefined;
-      this.callbacks?.onActionFrameResult?.(event);
-    }
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    if (!isQueueInteger(event.generation) || typeof event.status !== "string" ||
+      typeof event.delivery !== "string" || !isQueueInteger(event.timestamp)) return;
+    this.callbacks?.onActionFrameResult?.({
+      generation: event.generation, status: event.status, delivery: event.delivery, timestamp: event.timestamp,
+      frameId: isQueueInteger(event.frameId) ? event.frameId : undefined,
+      taskId: isQueueInteger(event.taskId) ? event.taskId : undefined,
+      reason: typeof event.reason === "string" ? event.reason : undefined,
+      networkState: typeof event.networkState === "string" ? event.networkState : undefined,
+      restored: typeof event.restored === "boolean" ? event.restored : undefined
+    });
   };
 
   firePhaseChanged = (args: string): void => {

@@ -34,7 +34,7 @@ function declaration(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   return ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(ast);
 }
-function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
+function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false } = {}) {
   const wire = [], received = [], callbacks = [], timers = new Set(), roomLogs = [], closeReplies = [];
   const context = vm.createContext({ console, JSON, Promise, Date, Math, Error, Map, setTimeout(fn, delay) {
     if (!delay) { queueMicrotask(fn); return 0; }
@@ -102,7 +102,7 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
   let closeCount = 0;
   const joinReplies = [];
   const sdk = {
-    getLifecycle: handler(sources.SDK, 'getLifecycle'),
+    getLifecycle: oldBridge ? cb => cb(JSON.stringify({documentId: life.documentId})) : handler(sources.SDK, 'getLifecycle'),
     getSlideVolume: handler(sources.SDK, 'getSlideVolume'),
     newWhiteSdk(options, cb) { received.push({ method: 'newWhiteSdk', args: plain([options]) }); cb('{}'); },
     joinRoom(options, cb) {
@@ -121,6 +121,8 @@ function environment({ closeError, holdJoin = false, holdClose = false } = {}) {
   const { WhiteboardCallbacks } = requireModule('./WhiteboardCallbacks');
   const nativeCallbacks = new WhiteboardCallbacks()
     .setOnIllusionQueuePressure(event => callbacks.push(['pressure', plain(event)]))
+    .setOnActionQueueError(event => callbacks.push(['queue-error', plain(event)]))
+    .setOnActionFrameResult(event => callbacks.push(['queue-frame', plain(event)]))
     .setOnSlidePageStateChanged((...args) => callbacks.push(['slide', ...args]))
     .setOnUnifiedPageStateChange(value => callbacks.push(['unified', plain(value)]));
   const sdkInterface = new SdkJsInterface(nativeCallbacks);
@@ -324,6 +326,35 @@ test('actual pinned Room handlers preserve page command, rejection, query and ad
   await assert.rejects(e.controller.getPageState({ target: 'error' }), /page lookup failed.*jsStack/s);
   await e.controller.disconnect(); return e;
 });
+test('old Bridge returns unsupported without calling the missing query', async () => {
+  const e = environment({ oldBridge: true }); await e.join();
+  await assert.rejects(e.controller.getIllusionQueueLength(), /UnsupportedBridgeMethod/);
+  assert(!e.wire.some(item => item.call?.method === 'room.getIllusionQueueLength'));
+  await e.controller.disconnect();
+  return e;
+});
+
+for (const blocked of [false, true]) {
+  test('queue callbacks keep the closing or blocked owner and drop stale events ' + blocked, async () => {
+    const e = environment({ holdClose: true, closeError: blocked ? 'drain timeout' : undefined }); await e.join();
+    const scope = plain(e.native.scope);
+    const closing = e.controller.disconnect().catch(error => error);
+    for(let spins=0; !e.closeReplies.length && spins<30; spins++) await Promise.resolve();
+    assert.equal(e.closeReplies.length, 1);
+    if (blocked) { e.closeReplies[0](); await closing; }
+    const emit = e.scoped.scopedCall(scope);
+    emit('room.fireIllusionQueuePressure', JSON.stringify({ status:'recovered', length:100, generation:4 }));
+    emit('room.fireActionQueueError', JSON.stringify({ reason:'send-failed', message:'failure', generation:4, frameId:0 }));
+    emit('room.fireActionFrameResult', JSON.stringify({ status:'acked', delivery:'acked', generation:4, timestamp:0, restored:false }));
+    assert.equal(e.callbacks.length, 3);
+    assert.equal(e.callbacks[1][1].frameId, 0);
+    assert.equal(e.callbacks[2][1].restored, false);
+    e.scoped.scopedCall({...scope, documentId:'stale'})('room.fireActionFrameResult', '{}');
+    assert.equal(e.callbacks.length, 3);
+    if (!blocked) { e.closeReplies[0](); await closing; }
+    return e;
+  });
+}
 test('queue length and pressure traverse the scoped Native transport', async () => {
   const e = environment(); await e.join();
   const scope = plain(e.native.scope);
