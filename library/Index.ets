@@ -82,6 +82,6 @@ export {
   RemovePageParam,
 } from "./src/main/ets/Types"
 
-export const VERSION = "0.2.16";
+export const VERSION = "1.0.0-beta.0";
 
 export { SlideAudioEffectBridge, SlideAudioMixerBridge } from './src/main/ets/SlideAudioBridge';

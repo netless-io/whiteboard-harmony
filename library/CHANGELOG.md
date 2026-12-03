@@ -1,3 +1,8 @@
+## [1.0.0-beta.0] - 2026-12-03
+
+- Integrate White Web SDK 3.x with Appliance and WindowManager.
+- Support preloaded single and multi-view rooms, Slide, Mermaid and Markmap.
+
 ## [0.2.16] - 2026-12-02
 
 - 补齐 19 项可选 Slide JSON 配置及 SlideFixedFrameSize，公开配置共 34 项，保留 false、合法 0 和省略值。
