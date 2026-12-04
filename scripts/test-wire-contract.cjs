@@ -418,6 +418,11 @@ test('real Bridge retry and link callbacks reach public Harmony callbacks and op
     e.scoped.call('sdk.slideResourceMaxRetries', value);
   }
   assert.deepEqual(direct.slice(2), [['retry', url, '', ''], ['retry', url, '', ''], ['retry', '', '', '']]);
+  e.scoped.scopedCall(e.native.scope)('sdk.slideResourceMaxRetries', {
+    url, message: error.message, jsStack: error.stack, appId: 'app', slideId: 'slide', pageIndex: null, isPreload: false,
+  });
+  assert.deepEqual(direct.at(-1), ['retry', url, 'resource timeout', error.stack, 'slide', null, false, 'app']);
+  assert.deepEqual(listener.at(-1), direct.at(-1));
   const before = direct.length;
   for (const scope of [{ documentId: 'stale', generation: 1 }, { ...plain(e.native.scope), generation: 99 }]) {
     e.scoped.scopedCall(scope)('sdk.slideResourceMaxRetries', { url, message: 'stale' });
@@ -430,6 +435,33 @@ test('real Bridge retry and link callbacks reach public Harmony callbacks and op
   assert.equal(listener.length, before, 'removing listener leaves direct callback active');
   await e.controller.disconnect(); return e;
 });
+test('Slide sync recovery preserves scoped IDs, success, and string error codes through Native JSON', async () => {
+  const e = environment();
+  await e.join();
+  let outcome;
+  let calls = 0;
+  const fixture = { kind: 'Slide', isDestroyed: false, appResult: {
+    slide: () => ({ slideId: 'slide' }),
+    async recoverSlideSync() { calls++; if (outcome) throw outcome; },
+  }};
+  e.context.window.manager.queryOne = id => id === 'app' ? fixture : undefined;
+  Object.assign(e.context, e.scoped, { roomNamespace: 'room', logger() {} });
+  vm.runInContext(compile(['recoverSlideSync', 'recoverSlideSyncRequest', 'registerSlideSyncRecovery']
+    .map(name => declaration(sources.Room, name).replace(/^export /, '')).join('\n')), e.context);
+  e.life.inScope(e.native.scope, () => vm.runInContext('registerSlideSyncRecovery()', e.context));
+  await e.controller.recoverSlideSync('app', 'slide');
+  const sent = e.wire.find(x => x.call?.method === 'room.recoverSlideSync').call;
+  assert.deepEqual(JSON.parse(sent.data), [{ __whiteScope: plain(e.native.scope) }, 'app', 'slide']);
+  outcome = { errorType: 'RESOURCE_ERROR', message: 'HTTP 503', stack: 'fixture stack' };
+  await assert.rejects(e.controller.recoverSlideSync('app', 'slide'), error => error.code === 'RESOURCE_ERROR' && error.jsStack === 'fixture stack');
+  await assert.rejects(e.controller.recoverSlideSync('app', 'old-slide'), error => error.code === 'SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED');
+  await assert.rejects(e.controller.recoverSlideSync(' ', 'slide'), error => error.code === 'SLIDE_SYNC_RECOVERY_INVALID_ARGUMENT');
+  assert.equal(calls, 2);
+  await e.controller.leaveRoom();
+  await assert.rejects(e.controller.recoverSlideSync('app', 'slide'), error => error.code === 'StaleScope');
+  return e;
+});
+
 test('Slide errors preserve enum, message, ID and zero/unknown indices through real message JSON', async () => {
   const e = environment(); await e.join();
   const direct = [], listener = [], messages = [];
