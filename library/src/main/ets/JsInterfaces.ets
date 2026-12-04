@@ -104,8 +104,20 @@ export class SdkJsInterface {
     const url: string = typeof payload.url === 'string' ? payload.url : '';
     const message: string = typeof payload.message === 'string' ? payload.message : '';
     const jsStack: string = typeof payload.jsStack === 'string' ? payload.jsStack : '';
-    this.notify(() => this.getSlideListener()?.onSlideResourceMaxRetries?.(url, message, jsStack));
-    this.notify(() => this.whiteboardCallbacks?.onSlideResourceMaxRetries?.(url, message, jsStack));
+    const appId = typeof payload.appId === 'string' ? payload.appId : undefined;
+    const slideId = typeof payload.slideId === 'string' ? payload.slideId : undefined;
+    const index = payload.pageIndex;
+    let pageIndex: number | null | undefined = undefined;
+    if (index === null) pageIndex = null;
+    else if (typeof index === 'number' && Number.isInteger(index) && index >= 1 && index <= 2147483647) pageIndex = index;
+    const isPreload = typeof payload.isPreload === 'boolean' ? payload.isPreload : undefined;
+    if (appId === undefined && slideId === undefined && pageIndex === undefined && isPreload === undefined) {
+      this.notify(() => this.getSlideListener()?.onSlideResourceMaxRetries?.(url, message, jsStack));
+      this.notify(() => this.whiteboardCallbacks?.onSlideResourceMaxRetries?.(url, message, jsStack));
+      return;
+    }
+    this.notify(() => this.getSlideListener()?.onSlideResourceMaxRetries?.(url, message, jsStack, slideId, pageIndex, isPreload, appId));
+    this.notify(() => this.whiteboardCallbacks?.onSlideResourceMaxRetries?.(url, message, jsStack, slideId, pageIndex, isPreload, appId));
   };
   slidePageStateChanged = (args: string | object): void => {
     const jsonObject: Record<string, Object> | null = this.slidePayload(args);

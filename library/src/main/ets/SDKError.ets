@@ -1,6 +1,7 @@
 export interface SDKErrorPayload {
   message: string;
   jsStack?: string;
+  code?: string;
 }
 
 class JsResponse {
@@ -9,10 +10,13 @@ class JsResponse {
 
 export class SDKError extends Error {
   readonly jsStack: string;
+  /** String code returned by Bridge. */
+  readonly code?: string;
 
-  constructor(message: string, jsStack: string = "Native Error") {
+  constructor(message: string, jsStack: string = "Native Error", code?: string) {
     super(message);
     this.jsStack = jsStack;
+    this.code = code;
     this.name = "SDKError";
   }
 
@@ -39,7 +43,9 @@ export class SDKError extends Error {
     if (jsonObject.__error) {
       const msg = jsonObject.__error.message || "Unknown exception";
       const jsStack = jsonObject.__error.jsStack || "Unknown stack";
-      return new SDKError(msg, jsStack);
+      const code = typeof jsonObject.__error.code === 'string' ? jsonObject.__error.code :
+        msg === 'StaleScope' ? msg : undefined;
+      return new SDKError(msg, jsStack, code);
     }
     return null;
   }
