@@ -1109,6 +1109,33 @@ export class WhiteboardController {
       payload: { slideIndex: slideIndex ?? 0 } });
   }
 
+  /** Recover the original presentation using both IDs from the resource failure callback. */
+  recoverSlideSync(appId: string, slideId: string): Promise<void> {
+    if (!appId?.trim() || !slideId?.trim()) {
+      return Promise.reject(new SDKError('appId and slideId are required', 'Native Error', 'SLIDE_SYNC_RECOVERY_INVALID_ARGUMENT'));
+    }
+    const bridge = this.whiteboard;
+    if (!bridge) {
+      return Promise.reject(new SDKError('Whiteboard is not attached', 'Native Error', 'SLIDE_SYNC_RECOVERY_NOT_READY'));
+    }
+    return new Promise<void>((resolve, reject) => {
+      bridge.callHandler('room.recoverSlideSync', [appId, slideId], (result: object | string | boolean | undefined) => {
+        try {
+          const value: ESObject = typeof result === 'string' ? JSON.parse(result) : result;
+          if (this.isRecord(value)) {
+            const error = SDKError.promiseErrorFromJson(value);
+            if (error) reject(error);
+            else resolve();
+            return;
+          }
+        } catch (_) {
+          // Surface malformed replies as a structured recovery error.
+        }
+        reject(new SDKError('Invalid Slide recovery response', 'Native Error', 'SLIDE_SYNC_RECOVERY_FAILED'));
+      });
+    });
+  }
+
   private notifySlideRtc(method: string, args: ESObject[], effects: boolean): void {
     const options = this.sdkOptions;
     const enabled: boolean = options !== undefined && options.enablePcmDataCallback !== true &&
