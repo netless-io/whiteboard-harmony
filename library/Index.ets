@@ -78,6 +78,7 @@ export {
   UnifiedPageStateObservation,
   UnifiedPageStateFailure,
   UnifiedPageStateChange,
+  WhiteRegisterAppParams,
   WindowAppParam,
   WindowAppSyncAttrs,
   WindowParams,

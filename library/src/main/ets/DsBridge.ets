@@ -683,6 +683,37 @@ export class DsBridge {
     return false;
   }
 
+  /** A registration belongs to the WebView document and can run before admission. */
+  registerApp(params: object, callback: Callback<object>): void {
+    if (this.invalid || !this.preparedKey || !this.scope.documentId) {
+      callback(this.error('StaleScope'));
+      return;
+    }
+    const marker: LifecycleMarker = new LifecycleMarker();
+    const documentId: string = this.scope.documentId;
+    marker.__whiteScope.documentId = documentId;
+    let timer: number = -1;
+    let settled: boolean = false;
+    let cancel: (() => void) | undefined;
+    const finish = (value: object): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cancel?.();
+      callback(value);
+    };
+    timer = setTimeout(() => finish(this.error('RegisterAppTimeout')), 15000);
+    cancel = this.dsInitBridge.callHandler('sdk.registerApp', [marker, params], (result: object) => {
+      const envelope: LifecycleEnvelope = result as LifecycleEnvelope;
+      if (this.invalid || this.scope.documentId !== documentId ||
+        envelope.scope?.documentId !== documentId || envelope.scope.generation !== 0) {
+        finish(this.error('StaleScope'));
+        return;
+      }
+      finish(envelope.value as object);
+    }, (error: Error) => finish(this.error(error.message)));
+  }
+
   callHandler(method: string, args: ESObject[] | null, handler?: Callback<object>): void {
     if (method === 'sdk.joinRoom' && this.sdkOptions && args?.[0]) {
       this.initializeRoom(this.sdkOptions, args[0] as object, handler ?? (() => {})); return;

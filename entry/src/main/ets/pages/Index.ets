@@ -9,6 +9,8 @@ struct Index {
   build() {
     Row() {
       Column() {
+        Button('HTML 课件').fontSize(24).margin({ top: 12 })
+          .onClick(() => { router.pushUrl({ url: 'pages/EmbeddedPageBoard' }); })
         Button('普通入房（点击后初始化）').fontSize(24).margin({ top: 20 })
           .onClick(() => { router.pushUrl({ url: 'pages/LaunchPreloadBenchmark', params: { mode: 'direct' } }); })
         Button('启动页预加载 → 进入课堂').fontSize(24).margin({ top: 20 })

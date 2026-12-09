@@ -12,6 +12,7 @@
 
 - **[SingleBoard](entry/src/main/ets/pages/SingleBoard.ets)**：单白板模式示例。
 - **[MultipleBoard](entry/src/main/ets/pages/MultipleBoard.ets)**：多窗口白板模式示例。
+- **[HTML 课件](entry/src/main/ets/pages/EmbeddedPageBoard.ets)**：在入房前注册本地插件，在同一房间同步答题和滚动。拷贝 `demo.local.example.ets` 为同目录下的 `demo.local.ets` 并填入测试房间配置后运行。
 
 ## 快速开始
 

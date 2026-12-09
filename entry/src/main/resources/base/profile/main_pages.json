@@ -1,6 +1,7 @@
 {
   "src": [
     "pages/Index",
+    "pages/EmbeddedPageBoard",
     "pages/SingleBoard",
     "pages/MultipleBoard",
     "pages/PreloadBoard",

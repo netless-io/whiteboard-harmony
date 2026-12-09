@@ -671,6 +671,15 @@ export enum WindowPrefersColorScheme {
   Auto = "auto",
 }
 
+/** A trusted custom app script bundled by the host, or its plugin URL. */
+export interface WhiteRegisterAppParams {
+  kind: string;
+  javascriptString?: string;
+  variable?: string;
+  url?: string;
+  appOptions?: Record<string, ESObject>;
+}
+
 export interface WindowAppParam {
   kind: string;
   options?: object;
