@@ -250,6 +250,21 @@ const windowParams = new WindowParams()
 
 `originSize` 是 MainView 的归一化参考尺寸；可写端首次设置或传入不同尺寸时，WindowManager 会重置并同步 MainView 的 origin/active camera-size contract。它不会隐式改写 Slide/Presentation App 参数。`pageScaleRange` 是可选的相对适配尺寸倍率范围，未配置的边界不施加业务限制。
 
+### 注册 HTML 课件
+
+将白板组件设为 `autoJoin: false`，读取 App 内可信的插件脚本后调用 `registerAppWithParams`。注册成功后再入房，已有课件可以在只读端和晚加入端恢复。发起端入房后通过 `addApp` 传入 HTTPS 课件地址及共享状态。
+
+```typescript
+await controller.registerAppWithParams({
+  kind: 'EmbeddedPage',
+  javascriptString: pluginScript,
+  variable: 'NetlessAppEmbeddedPage.default',
+});
+await controller.joinRoom(roomOptions);
+```
+
+[HTML 课件 Demo](../entry/src/main/ets/pages/EmbeddedPageBoard.ets)
+
 ### App
 
 ```typescript

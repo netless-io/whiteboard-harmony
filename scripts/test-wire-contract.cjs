@@ -99,11 +99,19 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
   context.window.manager = { addApp: async params => { received.push({ method: 'addApp', args: plain([params]) }); return 'slide-fixture'; } };
   vm.runInContext(compile(declaration(sources.Room, 'addWindowApp') + '\n' + declaration(sources.Room, 'addAppAndRespond')), context);
   function handler(source, name) { return vm.runInContext(compile('globalThis.__selected = ' + member(source, name)), context), context.__selected; }
+  context.logger = () => {};
+  context.getRegisterAppLogParams = () => ({});
+  context.WindowManager = {
+    async register(params) {
+      received.push({ method: 'registerApp', args: plain([params]) });
+    },
+  };
   let closeCount = 0;
   const joinReplies = [];
   const sdk = {
     getLifecycle: oldBridge ? cb => cb(JSON.stringify({documentId: life.documentId})) : handler(sources.SDK, 'getLifecycle'),
     getSlideVolume: handler(sources.SDK, 'getSlideVolume'),
+    registerApp: handler(sources.SDK, 'registerApp'),
     newWhiteSdk(options, cb) { received.push({ method: 'newWhiteSdk', args: plain([options]) }); cb('{}'); },
     joinRoom(options, cb) {
       received.push({ method: 'joinRoom', args: plain([options]) });
@@ -153,6 +161,43 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
 }
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test('custom app registration uses document scope before joining and preserves the Bridge payload', async () => {
+  const e = environment();
+  e.controller.configureSdk({ appIdentifier: 'synthetic-app' }, () => {});
+  const params = {
+    kind: 'EmbeddedPage',
+    javascriptString: 'const Plugin = { kind: "EmbeddedPage" };',
+    variable: 'Plugin',
+    appOptions: { showTitle: false },
+  };
+  assert.equal(await e.controller.registerAppWithParams(params), undefined);
+  const call = e.wire.find(entry => entry.call?.method === 'sdk.registerApp').call;
+  const [marker, wireParams] = JSON.parse(call.data);
+  assert.equal(marker.__whiteScope.documentId, e.life.documentId);
+  assert.equal(marker.__whiteScope.generation, 0);
+  assert.deepEqual(wireParams, params);
+  assert.deepEqual(e.received.find(entry => entry.method === 'registerApp').args[0], {
+    kind: 'EmbeddedPage', src: { kind: 'EmbeddedPage' }, appOptions: { showTitle: false },
+  });
+  assert.ok(!e.received.some(entry => entry.method === 'joinRoom'));
+  return e;
+});
+
+test('custom app registration propagates Bridge failure and permits a retry', async () => {
+  const e = environment();
+  e.controller.configureSdk({ appIdentifier: 'synthetic-app' }, () => {});
+  await assert.rejects(e.controller.registerAppWithParams({ kind: 'EmbeddedPage' }), /InvalidRegisterAppParams/);
+  const params = {
+    kind: 'EmbeddedPage',
+    javascriptString: 'const Plugin = { kind: "EmbeddedPage" };',
+    variable: 'MissingPlugin',
+  };
+  await assert.rejects(e.controller.registerAppWithParams(params), /variable does not exist/);
+  await e.controller.registerAppWithParams({ ...params, variable: 'Plugin' });
+  assert.equal(e.received.filter(entry => entry.method === 'registerApp').length, 1);
+  return e;
+});
+
 test('actionQueue preserves omission, false, and all scheduler options in real Native JSON', async () => {
   const e = environment();
   for (const actionQueue of [undefined, {enabled:false}, {drainTimeoutMs:1700}, {enabled:true,windowBytes:900000,

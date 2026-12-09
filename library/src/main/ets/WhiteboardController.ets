@@ -20,6 +20,7 @@ import {
   WindowPageStateOptions,
   DispatchDocsEventResult,
   UnifiedPageState,
+  WhiteRegisterAppParams,
   WindowAppParam,
   WindowAppSyncAttrs,
   WindowPrefersColorScheme,
@@ -835,6 +836,35 @@ export class WhiteboardController {
    */
   setPrefersColorScheme(colorScheme: WindowPrefersColorScheme) {
     this.whiteboard?.callHandler("room.setPrefersColorScheme", [colorScheme])
+  }
+
+  /** Register a custom app in the current WebView. Await before joining to restore existing windows. */
+  async registerAppWithParams(params: WhiteRegisterAppParams): Promise<void> {
+    const hasScript: boolean = !!params.javascriptString;
+    if (!params.kind?.trim() || hasScript === !!params.url ||
+      (hasScript && !params.variable?.trim())) {
+      throw new Error('InvalidRegisterAppParams');
+    }
+    const request: WhiteRegisterAppParams = JSON.parse(JSON.stringify(params)) as WhiteRegisterAppParams;
+    const bridge: DsBridge = await this.attached(15000);
+    if (!bridge.preparationInfo().ready) {
+      await this.prepareCompletion();
+    }
+    if (this.whiteboard !== bridge) throw new Error('HostInvalid');
+    return new Promise<void>((resolve, reject) => {
+      bridge.registerApp(request, (result: object) => {
+        if (this.whiteboard !== bridge) {
+          reject(new Error('HostInvalid'));
+          return;
+        }
+        if (this.rejectOnSdkError(result, reject)) return;
+        if (result !== null && result !== undefined) {
+          reject(new Error('InvalidRegisterAppResult'));
+          return;
+        }
+        resolve();
+      });
+    });
   }
 
   /**
