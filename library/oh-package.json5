@@ -1,6 +1,6 @@
 {
   "name": "@shengwang/whiteboard",
-  "version": "0.2.17",
+  "version": "0.2.18",
   "description": "an agora whiteboard library for harmony",
   "main": "Index.ets",
   "author": {
