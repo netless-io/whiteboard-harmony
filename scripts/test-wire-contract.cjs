@@ -86,6 +86,7 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
   const scoped = load('scoped', sources.index);
   const life = load('Lifecycle', sources.Lifecycle);
   Object.assign(context, life);
+  Object.assign(context, load('SlideSetup', pinned('SlideSetup')));
   context.dispatchDocsEventOuter = async (_manager, event, options) => {
     received.push({ method: 'dispatchDocsEvent', args: plain([event, options]) });
     return { accepted: false, reason: 'stateUnavailable', message: 'render pending' };
