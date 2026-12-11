@@ -1,0 +1,180 @@
+{
+  "date": "2026-12-11",
+  "bridgeCommit": "3b2290de334398083d9d9c161581f2d15369ba41",
+  "appSlide": "0.2.112",
+  "windowManager": "1.0.30",
+  "whiteWebSdk": "2.16.66",
+  "nativeRuntimeCommit": "81d0c231940f037d9823844b924951b8c1bdcd6a",
+  "nativeArkTSTree": "5c89f6ff8b94aebbfa9e54a07af9d6f753b3f382",
+  "sdkVersion": "0.2.17",
+  "artifacts": [
+    {
+      "artifact": "whiteboard-harmony-pr17-3b2290d.har",
+      "sha256": "717924ee3cf2a38893a69b7e57a3e07750b430cf4245b15e0c8e351d09b8929f",
+      "matchedBridgeFiles": 13
+    },
+    {
+      "artifact": "whiteboard-harmony-pr17-probe-signed-3b2290d.hap",
+      "sha256": "f0473df8162e1cdb6d816a25997c442a8a3cc27bf42f264812e09858697a18b5",
+      "matchedBridgeFiles": 13
+    }
+  ],
+  "installedRuntimeProbe": {
+    "method": "Debug-only Native ResourceManager SHA-256",
+    "matchedBridgeFiles": 13,
+    "assets": [
+      {
+        "path": "3b2290d",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "appliance-worker-full-source.225089dc.js",
+        "bytes": 1224362,
+        "sha256": "a0e5aae1954f349df245ab35848ca2e6f4e5def95ad2f7213bc40538a3b0cbd2"
+      },
+      {
+        "path": "appliance-worker-sub-source.2085f172.js",
+        "bytes": 1075783,
+        "sha256": "0214490a8ea9e28e45deecccb4b82bf08c45f84fb36fc7d2cbfa3b7caf29bcfd"
+      },
+      {
+        "path": "index.html",
+        "bytes": 761,
+        "sha256": "be7addf8f5ff38d73400dee5c6525ed8abfeb68dd43f254dba46107b02373f4d"
+      },
+      {
+        "path": "main.9c6bd8cf.js",
+        "bytes": 1038024,
+        "sha256": "011c369057854f12fce0f2f9f8085c8b6604bb7012a0462de94d42e495321b74"
+      },
+      {
+        "path": "main.css",
+        "bytes": 109,
+        "sha256": "de8a7bfe30820a70aa7cd138417f395cf7217d34db7e4840f91a73af1839058c"
+      },
+      {
+        "path": "netless.57c5469d.js",
+        "bytes": 5385050,
+        "sha256": "42af5f5a093b34ae7f69bc136b9b11d061b7ee732d736b818e3a246dfde8875e"
+      },
+      {
+        "path": "netless.css",
+        "bytes": 88185,
+        "sha256": "9ae25c8d357ae142d9cb39bc3453e968194cfc2ab1bdd259948cef96177d733a"
+      },
+      {
+        "path": "runtime.bba5318e.js",
+        "bytes": 3702,
+        "sha256": "a3a3a3adc9eb3526a9badec4136aa382f86d9994672ddcb780f942fa34da8af8"
+      },
+      {
+        "path": "vendor.7511a8e5.js",
+        "bytes": 2731008,
+        "sha256": "c4c5e9b48e9243a4aaf29edaa94b1edfb73d54cce6c64cb8fa4731f36746806b"
+      },
+      {
+        "path": "vendor.css",
+        "bytes": 39894,
+        "sha256": "518a7903e963337e10a3dd58cdb02c30c6427a60a8f80fb709abb437c347008c"
+      },
+      {
+        "path": "video.7dc72248.js",
+        "bytes": 410064,
+        "sha256": "10e70a1ac4350f8f6200151f10a57b9a024858216486b459b845b5a3ada3330d"
+      },
+      {
+        "path": "web-sdk.b6a88128.js",
+        "bytes": 1395179,
+        "sha256": "5c105a173cf579736440d0c6a871a0d13ffea6577bf9793069640afd493ce237"
+      }
+    ]
+  },
+  "offlineTests": {
+    "suitesPassed": 8,
+    "failures": 0,
+    "suites": [
+      "test-action-queue.cjs",
+      "test-api-return-contract.cjs",
+      "test-join-cancellation.cjs",
+      "test-lifecycle-owner.cjs",
+      "test-preload-controller.cjs",
+      "test-slide-diagnostics.cjs",
+      "test-slide-native-parity.cjs",
+      "test-wire-contract.cjs"
+    ]
+  },
+  "device": {
+    "model": "DMG-W00",
+    "system": "OpenHarmony-6.1.1.120",
+    "api": 24,
+    "arkWeb": "6.1.0.121",
+    "chromium": "132.0.0.0"
+  },
+  "teacher": "Separate writable Android SDK client on a local Android emulator",
+  "tests": [
+    {
+      "mode": "recover",
+      "status": "passed",
+      "started": "2026-12-11T05:07:37.017Z",
+      "finished": "2026-12-11T05:08:08.034Z",
+      "cache": "default",
+      "callback": {
+        "appIdMatched": true,
+        "slideIdPresent": true,
+        "pageIndex": 4,
+        "isPreload": false,
+        "attempts": 4,
+        "studentWritable": false
+      },
+      "recoveryCode": "recovered",
+      "heldRequests": 0,
+      "teacherPages": [],
+      "studentPage": 4,
+      "screenshotSha256": "a6ceee3fc45acf5fb2a5e9489cd14b8f02712ae820acc0f172f54a004e7d81c8"
+    },
+    {
+      "mode": "follow",
+      "status": "passed",
+      "started": "2026-12-11T05:08:08.035Z",
+      "finished": "2026-12-11T05:08:37.878Z",
+      "cache": "disabled",
+      "callback": {
+        "appIdMatched": true,
+        "slideIdPresent": true,
+        "pageIndex": 4,
+        "isPreload": false,
+        "attempts": 4,
+        "studentWritable": false
+      },
+      "recoveryCode": "SLIDE_SYNC_RECOVERY_CANCELLED",
+      "heldRequests": 1,
+      "teacherPages": [
+        5,
+        6
+      ],
+      "studentPage": 6,
+      "screenshotSha256": "99bd2c7d66b194b35632cd6008aeb5ce79bbde437d2f57950c78a7c5b88a2d79",
+      "completionBeforeTurns": false
+    }
+  ],
+  "passed": 2,
+  "failed": 0,
+  "visualVerification": "Both screenshots inspected: page 4 displays 学习小目标; page 6 displays 故事新说.",
+  "runtimeScope": "Native callbacks and WhiteboardController.recoverSlideSync after callback return, on a read-only physical HarmonyOS student. Default courseware cache for ordinary recovery; disabled cache and confirmed held page-4 fetch for concurrent teacher turns. Four controlled HTTP 503s target only page-4 JSON. Production SDK ArkTS sources unchanged; only QA Demo controller and bundle identity adapted.",
+  "coverageLimits": [
+    "No physical device test for the default 150-second lazy setup timeout.",
+    "No real full-device network outage test.",
+    "WB-489 renderStart/renderEnd APIs are outside this PR.",
+    "This record covers HarmonyOS; it does not establish iOS acceptance."
+  ],
+  "cleanup": {
+    "currentRunRoomsDisabled": 2,
+    "earlierAbortedRoomsDisabled": 2,
+    "recordingEnabled": false,
+    "privateRoomFixturesRemaining": 0,
+    "hdcForwardsRemaining": 0,
+    "adbForwardsRemaining": 0
+  },
+  "harnessNotes": "Earlier pre-recovery attempts were blocked by an offline cloud teacher and the unconnected tablet, and were retained locally. After Wi-Fi connection actual courseware HTTP returned 200 although navigator.onLine still reported false. ResourceManager probe is used because installed-HAP access is restricted."
+}
