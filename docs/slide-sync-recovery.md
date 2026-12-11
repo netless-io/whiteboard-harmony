@@ -1,0 +1,49 @@
+# PPT 资源失败后的同步恢复
+
+本次接入固定 Bridge `3b2290de334398083d9d9c161581f2d15369ba41`，内置正式版 `@netless/app-slide@0.2.112`。资源目录和 `carrot.yml` 使用同一提交。
+
+## 监听资源失败
+
+```typescript
+callbacks.onSlideResourceMaxRetries = (url: string, message: string,
+  jsStack?: string, slideId?: string, pageIndex?: number | null,
+  isPreload?: boolean, appId?: string): void => {
+  if (isPreload !== false || !appId || !slideId) return;
+  // 业务展示提示，并保存这一次通知的 appId 和 slideId。
+};
+```
+
+- `appId` 是课件窗口 ID，与白板应用的 App Identifier 不同。
+- `slideId` 是该窗口内的 Slide 实例 ID。
+- `pageIndex` 从 1 开始；资源不关联页面时可以为 `null`。
+- `isPreload=true` 表示预加载失败；`false` 表示前台加载失败。
+- 原有 `url`、`message`、`jsStack` 参数位置不变；新增上下文是可选参数。
+
+## 从业务提示框恢复
+
+用户在提示框中确认恢复后，使用原 `WhiteboardController` 和同一次通知的两个 ID：
+
+```typescript
+try {
+  await controller.recoverSlideSync(appId, slideId);
+  // 本次同步恢复完成。
+} catch (error) {
+  const code: string | undefined = (error as SDKError).code;
+  // 按稳定字符串错误码处理提示框或稍后重试。
+}
+```
+
+提示框由业务提供，恢复可以在通知回调返回以后发起。恢复期间的新翻页由 Slide 同步流程处理，学生保持只读。
+
+| code | 业务处理 |
+| --- | --- |
+| `SLIDE_SYNC_RECOVERY_NOT_READY` | 房间、窗口或 Slide 尚未完成初始化。等待初始化完成后，由业务再次请求；SDK 不会自动补发这次调用。 |
+| `SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED` | 原窗口、原实例或该次初始化已失效，结束这个实例的恢复提示。 |
+| `SLIDE_SYNC_RECOVERY_CANCELLED` | 恢复被更新的目标取代，后续翻页由同步流程处理。 |
+| `RESOURCE_ERROR` | 恢复过程中资源再次失败，业务可继续提供手动恢复。 |
+
+完整结果以 `SDKError.code` 返回的 Bridge 字符串错误码为准。
+
+## 验证记录
+
+2026-12-11 在 MatePad DMG-W00（API 24 / ArkWeb 6.1）上通过延迟恢复第 4 页、补渲期间老师翻至第 5/6 页两个原生用例。设备内 13 个 Bridge 文件通过 Native ResourceManager SHA-256 核对；HAR、签名测试 HAP 构建成功，8 个离线测试脚本通过。详见 [验收记录](validation/slide-sync-recovery-3b2290d.json)。
