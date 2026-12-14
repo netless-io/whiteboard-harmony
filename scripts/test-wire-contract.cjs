@@ -523,6 +523,96 @@ function installPendingSlideRecovery(e, appId = 'app', slideId = 'slide') {
 }
 async function flushRecovery() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
 
+for (const asynchronous of [false, true]) test(`startup queue continues after ${asynchronous ? 'async' : 'sync'} dispatch failure and ignores late replies`, async () => {
+  const e = environment(), calls = [], errors = [], replies = [];
+  const dispatcher = new e.native.dsInitBridge.constructor({ runJavaScript(script) {
+    const call = JSON.parse(script.slice('window._handleMessageFromNative('.length, -1));
+    calls.push(call);
+    if (call.method === 'failed') {
+      const error = Error('StartupDispatchFailure');
+      if (asynchronous) return Promise.reject(error);
+      throw error;
+    }
+    return Promise.resolve('');
+  } }, e.native);
+  const cancel = dispatcher.callHandler('failed', [], value => replies.push(['failed', value]), error => {
+    errors.push(error.message);
+    cancel();
+  });
+  dispatcher.callHandler('following', [], value => replies.push(['following', value]));
+  assert.doesNotThrow(() => dispatcher.dsinit());
+  await flushRecovery();
+  assert.deepEqual(calls.map(call => call.method), ['failed', 'following']);
+  assert.deepEqual(errors, ['StartupDispatchFailure']);
+  assert.equal(dispatcher.callList, null);
+  assert.equal(dispatcher.handlerMap.size, 1);
+  dispatcher.returnValue({ id: calls[0].callbackId, complete: true, data: 'late' });
+  dispatcher.returnValue({ id: calls[1].callbackId, complete: true, data: 'ok' });
+  assert.deepEqual(replies, [['following', 'ok']]);
+  assert.equal(dispatcher.handlerMap.size, 0);
+  e.native.destroy(); return e;
+});
+
+test('startup failure can cancel another queued call without skipping the remaining call', async () => {
+  const e = environment(), sent = [];
+  const dispatcher = new e.native.dsInitBridge.constructor({ runJavaScript(script) {
+    const call = JSON.parse(script.slice('window._handleMessageFromNative('.length, -1));
+    sent.push(call.method);
+    if (call.method === 'failed') throw Error('StartupDispatchFailure');
+    return Promise.resolve('');
+  } }, e.native);
+  dispatcher.callHandler('failed', [], () => {}, () => cancel());
+  const cancel = dispatcher.callHandler('cancelled', [], () => assert.fail('cancelled call replied'));
+  dispatcher.callHandler('remaining', []);
+  assert.doesNotThrow(() => dispatcher.dsinit());
+  assert.deepEqual(sent, ['failed', 'remaining']);
+  assert.equal(dispatcher.handlerMap.size, 0);
+  assert.equal(dispatcher.callList, null);
+  e.native.destroy(); return e;
+});
+
+test('startup queue continues after a legacy dispatch exception while direct calls still throw', async () => {
+  const e = environment(), calls = [];
+  const dispatcher = new e.native.dsInitBridge.constructor({ runJavaScript(script) {
+    const call = JSON.parse(script.slice('window._handleMessageFromNative('.length, -1));
+    calls.push(call);
+    if (call.method === 'failed') throw Error('LegacyDispatchFailure');
+    return Promise.resolve('');
+  } }, e.native);
+  dispatcher.callHandler('failed', [], () => assert.fail('failed call replied'));
+  dispatcher.callHandler('following', []);
+  assert.doesNotThrow(() => dispatcher.dsinit());
+  assert.deepEqual(calls.map(call => call.method), ['failed', 'following']);
+  assert.equal(dispatcher.handlerMap.size, 0);
+  assert.equal(dispatcher.callList, null);
+  assert.throws(() => dispatcher.callHandler('failed', [], () => {}), /LegacyDispatchFailure/);
+  assert.equal(dispatcher.handlerMap.size, 0);
+  e.native.destroy(); return e;
+});
+
+test('Slide recovery before the initial handshake preserves StaleScope without queueing', async () => {
+  const e = environment(), transport = e.native.dsInitBridge.webController;
+  const original = transport.runJavaScript;
+  transport.runJavaScript = () => Promise.resolve('');
+  try {
+    e.native.initializeRoom({ appIdentifier: 'synthetic-app' }, {
+      uuid: 'synthetic-room', roomToken: 'synthetic-token', uid: 'synthetic-user', timeout: 45000,
+    }, () => {});
+    await flushRecovery();
+    assert.equal(e.native.state, 'joining');
+    assert.equal(e.native.scope.documentId, '');
+    const pendingHandlers = e.native.dsInitBridge.handlerMap.size;
+    await assert.rejects(e.controller.recoverSlideSync('app', 'slide'), error => error.code === 'StaleScope');
+    assert.equal(e.native.dsInitBridge.handlerMap.size, pendingHandlers);
+    assert.equal(e.native.slideSyncRecoveries.size, 0);
+    assert.equal(e.native.ready.length, 0);
+  } finally {
+    transport.runJavaScript = original;
+    e.native.destroy();
+  }
+  return e;
+});
+
 test('Slide recovery ends on renderer destruction and ignores late JS completion', async () => {
   const e = environment(); await e.join();
   const fixture = installPendingSlideRecovery(e);

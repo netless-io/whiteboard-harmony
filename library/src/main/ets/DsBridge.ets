@@ -731,6 +731,10 @@ export class DsBridge {
 
   private callSlideSyncRecovery(args: ESObject[] | null, handler: Callback<object>,
     onDispatchError?: (error: Error) => void): void {
+    if (this.scope.documentId.length === 0) {
+      handler(this.error('StaleScope'));
+      return;
+    }
     const identifier: string = util.generateRandomUUID();
     let cancel: (() => void) | undefined;
     const complete: Callback<object> = (result: object): void => {
@@ -815,19 +819,34 @@ export class DsInitBridge {
 
   hasNativeMethod = (obj: object): boolean => this.dsBridge.hasNativeMethod(obj);
   dispatchStartupQueue = (): void => {
-    this.callList?.forEach(info => this.dispatchJavascriptCall(info));
-    this.callList = null;
+    const calls = this.callList;
+    while (calls && calls.length > 0 && this.callList === calls) {
+      // Remove first: a failure callback can cancel another queued call.
+      const call = calls.shift();
+      if (!call) continue;
+      try {
+        this.dispatchJavascriptCall(call);
+      } catch (error) {
+        this.handlerMap.delete(call.callbackId);
+        try { Logger.error('js startup dispatch error', error as Error); } catch (_) {}
+      }
+    }
+    if (this.callList === calls) this.callList = null;
   };
   invalidate(): void { this.callList = []; this.handlerMap.clear(); }
   public dsinit = (): void => {
     this.dispatchStartupQueue();
   };
   private dispatchJavascriptCall = (call: Call): void => {
-    const pending = this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
-    if (call.onDispatchError) {
-      pending.catch((error: Error): void => {
-        if (this.handlerMap.delete(call.callbackId)) call.onDispatchError?.(error);
-      });
+    const failed = (error: Error): void => {
+      if (this.handlerMap.delete(call.callbackId)) call.onDispatchError?.(error);
+    };
+    try {
+      const pending = this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
+      if (call.onDispatchError) pending.catch(failed);
+    } catch (error) {
+      if (!call.onDispatchError) throw error as Error;
+      failed(error as Error);
     }
   };
   public returnValue = (obj: CallResponse): void => {
