@@ -58,3 +58,5 @@ try {
 普通退房会以 `SLIDE_SYNC_RECOVERY_CANCELLED` 结束该 Room 的待完成恢复，并清理传输回调，不依赖旧 JS 回包。新增正常退房、退房超时后替换 Room 的定向用例后，协议测试共 39 项通过，覆盖旧响应不影响新 Room；仍未重建 HAR/HAP 或重跑真机。详见[本轮验证记录](validation/slide-sync-recovery-lifecycle-20261214.json)。
 
 同日补齐启动队列投递失败处理：提供投递错误回调的请求，在同步异常和异步拒绝时均一次性通知失败，启动回放继续处理后续调用，迟到响应不会重复通知。握手未完成时调用同步恢复会直接返回 `StaleScope`，不排队或自动补发。8 个离线检查脚本及 46 项 Native/Bridge 协议用例通过，含 5 项新增回归；未重建 HAR/HAP 或重跑真机。详见[投递修复验证记录](validation/slide-sync-recovery-dispatch-20261214.json)。
+
+随后以 `e327d81` 的生产源码补做合入前验证：HAR、测试 HAP 构建通过，在 DMG-W00（OpenHarmony 6.1 / API 24）上通过延迟恢复第 4 页、补渲期间老师翻至第 5/6 页、补渲挂起时退房取消恢复三个用例。Native 参数与 13 项运行时 Bridge 资源逐项核对，页面截图已检查；三个临时房间禁用且关闭录制，测试凭据和转发清理完成。测试使用受控 HTTP 503 与挂起请求，没有模拟整机断网或强杀渲染进程；见[本轮构建及真机记录](validation/slide-sync-recovery-premerge-20261214.json)。
