@@ -1162,6 +1162,8 @@ export class WhiteboardController {
           // Surface malformed replies as a structured recovery error.
         }
         reject(new SDKError('Invalid Slide recovery response', 'Native Error', 'SLIDE_SYNC_RECOVERY_FAILED'));
+      }, (error: Error): void => {
+        reject(new SDKError(error.message, 'Native Error', 'SLIDE_SYNC_RECOVERY_FAILED'));
       });
     });
   }

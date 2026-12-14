@@ -116,8 +116,8 @@ export class SdkJsInterface {
       this.notify(() => this.whiteboardCallbacks?.onSlideResourceMaxRetries?.(url, message, jsStack));
       return;
     }
-    this.notify(() => this.getSlideListener()?.onSlideResourceMaxRetries?.(url, message, jsStack, slideId, pageIndex, isPreload, appId));
-    this.notify(() => this.whiteboardCallbacks?.onSlideResourceMaxRetries?.(url, message, jsStack, slideId, pageIndex, isPreload, appId));
+    this.notify(() => this.getSlideListener()?.onSlideResourceMaxRetries?.(url, message, jsStack, appId, slideId, pageIndex, isPreload));
+    this.notify(() => this.whiteboardCallbacks?.onSlideResourceMaxRetries?.(url, message, jsStack, appId, slideId, pageIndex, isPreload));
   };
   slidePageStateChanged = (args: string | object): void => {
     const jsonObject: Record<string, Object> | null = this.slidePayload(args);

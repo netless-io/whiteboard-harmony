@@ -467,7 +467,7 @@ test('real Bridge retry and link callbacks reach public Harmony callbacks and op
   e.scoped.scopedCall(e.native.scope)('sdk.slideResourceMaxRetries', {
     url, message: error.message, jsStack: error.stack, appId: 'app', slideId: 'slide', pageIndex: null, isPreload: false,
   });
-  assert.deepEqual(direct.at(-1), ['retry', url, 'resource timeout', error.stack, 'slide', null, false, 'app']);
+  assert.deepEqual(direct.at(-1), ['retry', url, 'resource timeout', error.stack, 'app', 'slide', null, false]);
   assert.deepEqual(listener.at(-1), direct.at(-1));
   const before = direct.length;
   for (const scope of [{ documentId: 'stale', generation: 1 }, { ...plain(e.native.scope), generation: 99 }]) {
@@ -505,6 +505,102 @@ test('Slide sync recovery preserves scoped IDs, success, and string error codes 
   assert.equal(calls, 2);
   await e.controller.leaveRoom();
   await assert.rejects(e.controller.recoverSlideSync('app', 'slide'), error => error.code === 'StaleScope');
+  return e;
+});
+
+function installPendingSlideRecovery(e) {
+  let finish;
+  let calls = 0;
+  e.context.window.manager.queryOne = id => id === 'app' ? { kind: 'Slide', isDestroyed: false, appResult: {
+    slide: () => ({ slideId: 'slide' }),
+    recoverSlideSync() { calls++; return new Promise(resolve => { finish = resolve; }); },
+  }} : undefined;
+  Object.assign(e.context, e.scoped, { roomNamespace: 'room', logger() {} });
+  vm.runInContext(compile(['recoverSlideSync', 'recoverSlideSyncRequest', 'registerSlideSyncRecovery']
+    .map(name => declaration(sources.Room, name).replace(/^export /, '')).join('\n')), e.context);
+  e.life.inScope(e.native.scope, () => vm.runInContext('registerSlideSyncRecovery()', e.context));
+  return { get calls() { return calls; }, finish() { finish?.(); } };
+}
+async function flushRecovery() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
+
+test('Slide recovery ends on renderer destruction and ignores late JS completion', async () => {
+  const e = environment(); await e.join();
+  const fixture = installPendingSlideRecovery(e);
+  let replies = 0;
+  const pending = e.controller.recoverSlideSync('app', 'slide');
+  pending.then(() => replies++, () => replies++);
+  await flushRecovery();
+  assert.equal(fixture.calls, 1);
+  assert.equal(e.native.dsInitBridge.handlerMap.size, 1);
+  e.native.destroy();
+  await assert.rejects(pending, error => error.code === 'SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED');
+  assert.equal(e.native.dsInitBridge.handlerMap.size, 0);
+  assert.equal(e.native.slideSyncRecoveries.size, 0);
+  fixture.finish(); await flushRecovery(); e.native.destroy();
+  assert.equal(replies, 1);
+  return e;
+});
+
+test('Slide recovery invalidation delivers exactly one Native callback before a late reply', async () => {
+  const e = environment(); await e.join();
+  const fixture = installPendingSlideRecovery(e);
+  const replies = [];
+  e.native.callHandler('room.recoverSlideSync', ['app', 'slide'], result => replies.push(JSON.parse(result)));
+  await flushRecovery();
+  e.native.invalidate(); e.native.invalidate();
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].__error.code, 'SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED');
+  fixture.finish(); await flushRecovery();
+  assert.equal(replies.length, 1);
+  assert.equal(e.native.dsInitBridge.handlerMap.size, 0);
+  e.native.destroy(); return e;
+});
+
+for (const asynchronous of [true, false]) test(`Slide recovery rejects and clears callbacks on ${asynchronous ? 'async' : 'sync'} dispatch failure`, async () => {
+  const e = environment(); await e.join();
+  const fixture = installPendingSlideRecovery(e);
+  const transport = e.native.dsInitBridge.webController;
+  const original = transport.runJavaScript;
+  const unhandled = [];
+  const observe = error => unhandled.push(error);
+  process.on('unhandledRejection', observe);
+  try {
+    transport.runJavaScript = () => {
+      const error = new Error('RecoveryDispatchFailure');
+      if (asynchronous) return Promise.reject(error);
+      throw error;
+    };
+    await assert.rejects(e.controller.recoverSlideSync('app', 'slide'), error =>
+      error.code === 'SLIDE_SYNC_RECOVERY_FAILED' && error.message === 'RecoveryDispatchFailure');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fixture.calls, 0);
+    assert.equal(e.native.dsInitBridge.handlerMap.size, 0);
+    assert.equal(e.native.slideSyncRecoveries.size, 0);
+    assert.equal(unhandled.length, 0);
+    transport.runJavaScript = original;
+    const retry = e.controller.recoverSlideSync('app', 'slide');
+    await flushRecovery(); fixture.finish(); await retry;
+    assert.equal(e.native.slideSyncRecoveries.size, 0);
+  } finally {
+    process.removeListener('unhandledRejection', observe);
+    transport.runJavaScript = original;
+    e.native.destroy();
+  }
+  return e;
+});
+
+test('Slide recovery renderer invalidation wins over a later dispatch rejection', async () => {
+  const e = environment(); await e.join();
+  const transport = e.native.dsInitBridge.webController;
+  const original = transport.runJavaScript;
+  transport.runJavaScript = () => Promise.reject(new Error('LateDispatchFailure'));
+  const pending = e.controller.recoverSlideSync('app', 'slide');
+  e.native.destroy();
+  await assert.rejects(pending, error => error.code === 'SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED');
+  await flushRecovery();
+  assert.equal(e.native.dsInitBridge.handlerMap.size, 0);
+  assert.equal(e.native.slideSyncRecoveries.size, 0);
+  transport.runJavaScript = original;
   return e;
 });
 

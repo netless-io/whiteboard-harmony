@@ -25,7 +25,7 @@ class LifecycleMarker { __whiteScope: LifecycleScope = new LifecycleScope(); }
 class LifecycleEnvelope { scope: LifecycleScope = new LifecycleScope(); value?: ESObject; }
 class LifecycleState { state: string = ''; }
 class LifecycleDocument { documentId: string = ''; supportsIllusionQueueLength?: boolean; }
-class LifecycleErrorInfo { message: string = ''; }
+class LifecycleErrorInfo { message: string = ''; code?: string; }
 class LifecycleErrorResult { __error: LifecycleErrorInfo = new LifecycleErrorInfo(); }
 class NativeCompletionHandler {
   complete: (result: ESObject) => void;
@@ -79,6 +79,7 @@ export class DsBridge {
   private preloadObserved: boolean = false;
   private preloadDelivered: boolean = false;
   private slideDiagnostics?: SlideDiagnostics;
+  private slideSyncRecoveries: Map<string, Callback<object>> = new Map<string, Callback<object>>();
 
   setDocumentRecovery(action: () => void): void { this.recoverDocument = action; }
   private recoverNavigation(): void {
@@ -463,7 +464,12 @@ export class DsBridge {
       (scope.generation === 0 || scope.generation === this.scope.generation);
   }
 
-  private error(message: string): object { const result: LifecycleErrorResult = new LifecycleErrorResult(); result.__error.message = message; return JSON.stringify(result) as ESObject; }
+  private error(message: string, code?: string): object {
+    const result: LifecycleErrorResult = new LifecycleErrorResult();
+    result.__error.message = message;
+    result.__error.code = code;
+    return JSON.stringify(result) as ESObject;
+  }
 
   /** Explicit initialization replaces the previous Room, including a detached component with the same identity. */
   initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now()): boolean {
@@ -640,6 +646,10 @@ export class DsBridge {
   invalidate(): void {
     if (this.invalid) return;
     this.invalid = true; this.state = 'blocked'; this.ready = [];
+    const recoveries: Callback<object>[] = [];
+    this.slideSyncRecoveries.forEach((callback: Callback<object>) => recoveries.push(callback));
+    recoveries.forEach((callback: Callback<object>) =>
+      callback(this.error('Slide recovery host is no longer available', 'SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED')));
     this.slideDiagnostics?.cancel(new Error('HostInvalid'));
     this.cancelJoinDeadline();
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
@@ -714,7 +724,36 @@ export class DsBridge {
     }, (error: Error) => finish(this.error(error.message)));
   }
 
-  callHandler(method: string, args: ESObject[] | null, handler?: Callback<object>): void {
+  private callSlideSyncRecovery(args: ESObject[] | null, handler: Callback<object>,
+    onDispatchError?: (error: Error) => void): void {
+    const identifier: string = util.generateRandomUUID();
+    let cancel: (() => void) | undefined;
+    const complete: Callback<object> = (result: object): void => {
+      if (!this.slideSyncRecoveries.delete(identifier)) return;
+      cancel?.();
+      handler(result);
+    };
+    const failed = (error: Error): void => {
+      if (!this.slideSyncRecoveries.has(identifier)) return;
+      if (!onDispatchError) {
+        complete(this.error(error.message, 'SLIDE_SYNC_RECOVERY_FAILED'));
+        return;
+      }
+      this.slideSyncRecoveries.delete(identifier);
+      cancel?.();
+      onDispatchError(error);
+    };
+    this.slideSyncRecoveries.set(identifier, complete);
+    try {
+      cancel = this.send('room.recoverSlideSync', args, complete, failed);
+      if (!this.slideSyncRecoveries.has(identifier)) cancel?.();
+    } catch (error) {
+      failed(error as Error);
+    }
+  }
+
+  callHandler(method: string, args: ESObject[] | null, handler?: Callback<object>,
+    onDispatchError?: (error: Error) => void): void {
     if (method === 'sdk.joinRoom' && this.sdkOptions && args?.[0]) {
       this.initializeRoom(this.sdkOptions, args[0] as object, handler ?? (() => {})); return;
     }
@@ -727,7 +766,11 @@ export class DsBridge {
       if (this.scope.documentId.length === 0) { handler?.(this.error('StaleScope')); return; }
       if (!this.supportsIllusionQueueLength) { handler?.(this.error('UnsupportedBridgeMethod')); return; }
     }
-    this.send(method, args, handler);
+    if (method === 'room.recoverSlideSync' && handler) {
+      this.callSlideSyncRecovery(args, handler, onDispatchError);
+      return;
+    }
+    this.send(method, args, handler, onDispatchError);
   }
 
 }

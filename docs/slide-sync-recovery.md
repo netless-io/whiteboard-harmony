@@ -6,8 +6,8 @@
 
 ```typescript
 callbacks.onSlideResourceMaxRetries = (url: string, message: string,
-  jsStack?: string, slideId?: string, pageIndex?: number | null,
-  isPreload?: boolean, appId?: string): void => {
+  jsStack?: string, appId?: string, slideId?: string,
+  pageIndex?: number | null, isPreload?: boolean): void => {
   if (isPreload !== false || !appId || !slideId) return;
   // 业务展示提示，并保存这一次通知的 appId 和 slideId。
 };
@@ -18,6 +18,7 @@ callbacks.onSlideResourceMaxRetries = (url: string, message: string,
 - `pageIndex` 从 1 开始；资源不关联页面时可以为 `null`。
 - `isPreload=true` 表示预加载失败；`false` 表示前台加载失败。
 - 原有 `url`、`message`、`jsStack` 参数位置不变；新增上下文是可选参数。
+- 新增参数顺序与 Android/iOS 一致：`appId`、`slideId`、`pageIndex`、`isPreload`。
 
 ## 从业务提示框恢复
 
@@ -37,13 +38,19 @@ try {
 
 | code | 业务处理 |
 | --- | --- |
+| `SLIDE_SYNC_RECOVERY_INVALID_ARGUMENT` | `appId` 或 `slideId` 为空。使用同一次失败通知中的两个非空 ID。 |
 | `SLIDE_SYNC_RECOVERY_NOT_READY` | 房间、窗口或 Slide 尚未完成初始化。等待初始化完成后，由业务再次请求；SDK 不会自动补发这次调用。 |
+| `SLIDE_SYNC_RECOVERY_UNAVAILABLE` | 当前没有可用的待补记录，例如记录已过期或操作缓存达到上限。停止对这次记录反复重试，等待有效同步状态或新的失败通知。 |
 | `SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED` | 原窗口、原实例或该次初始化已失效，结束这个实例的恢复提示。 |
-| `SLIDE_SYNC_RECOVERY_CANCELLED` | 恢复被更新的目标取代，后续翻页由同步流程处理。 |
+| `SLIDE_SYNC_RECOVERY_CANCELLED` | 本次恢复已取消，可能因目标更新、连接状态变化或实例销毁。按当前房间状态处理；该码不代表恢复成功。 |
 | `RESOURCE_ERROR` | 恢复过程中资源再次失败，业务可继续提供手动恢复。 |
+
+待补记录从失败时起保留 120 秒，最多缓存 256 条页内操作；记录过期或再接收操作时已达到上限会清掉记录。因此，即使房间保持连接、两个 ID 仍有效，长时间后点击恢复也可能返回 `UNAVAILABLE`。若目标页已经渲染成功，调用仍可能直接成功，不会仅因超过 120 秒而失败。
 
 完整结果以 `SDKError.code` 返回的 Bridge 字符串错误码为准。
 
 ## 验证记录
 
 2026-12-11 在 MatePad DMG-W00（API 24 / ArkWeb 6.1）上通过延迟恢复第 4 页、补渲期间老师翻至第 5/6 页两个原生用例。设备内 13 个 Bridge 文件通过 Native ResourceManager SHA-256 核对；HAR、签名测试 HAP 构建成功，8 个离线测试脚本通过。详见 [验收记录](validation/slide-sync-recovery-3b2290d.json)。
+
+2026-12-14 补充宿主失效、JS 投递失败时的恢复收尾，并统一新增回调参数顺序。本轮 8 个离线测试脚本通过，其中实际 Native/Bridge 协议测试 37 项，覆盖同步/异步投递失败、迟到回包及旧三参数回调兼容。当前环境缺少 Harmony 构建工具链，未重建 HAR/HAP、未重跑真机；上述产物和真机结果对应 2026-12-11 的源码。
