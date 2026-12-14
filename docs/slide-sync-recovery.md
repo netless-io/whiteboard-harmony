@@ -54,3 +54,5 @@ try {
 2026-12-11 在 MatePad DMG-W00（API 24 / ArkWeb 6.1）上通过延迟恢复第 4 页、补渲期间老师翻至第 5/6 页两个原生用例。设备内 13 个 Bridge 文件通过 Native ResourceManager SHA-256 核对；HAR、签名测试 HAP 构建成功，8 个离线测试脚本通过。详见 [验收记录](validation/slide-sync-recovery-3b2290d.json)。
 
 2026-12-14 补充宿主失效、JS 投递失败时的恢复收尾，并统一新增回调参数顺序。本轮 8 个离线测试脚本通过，其中实际 Native/Bridge 协议测试 37 项，覆盖同步/异步投递失败、迟到回包及旧三参数回调兼容。当前环境缺少 Harmony 构建工具链，未重建 HAR/HAP、未重跑真机；上述产物和真机结果对应 2026-12-11 的源码。
+
+普通退房会以 `SLIDE_SYNC_RECOVERY_CANCELLED` 结束该 Room 的待完成恢复，并清理传输回调，不依赖旧 JS 回包。新增正常退房、退房超时后替换 Room 的定向用例后，协议测试共 39 项通过，覆盖旧响应不影响新 Room；仍未重建 HAR/HAP 或重跑真机。详见[本轮验证记录](validation/slide-sync-recovery-lifecycle-20261214.json)。

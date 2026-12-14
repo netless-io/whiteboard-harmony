@@ -610,6 +610,8 @@ export class DsBridge {
     if (this.closeCallbacks) { this.closeCallbacks.push(handler); return; }
     if (this.state === 'idle') { handler('{}' as ESObject); return; }
     this.state = 'closing'; this.closeCallbacks = [handler];
+    // A reused WebView must not retain recoveries from the Room being closed.
+    this.cancelSlideSyncRecoveries('SLIDE_SYNC_RECOVERY_CANCELLED');
     this.cancelJoinDeadline();
     const pending = this.pending; this.pending = undefined; pending?.(this.error('Cancelled'));
     if (pending) this.cancelPreparation();
@@ -646,10 +648,7 @@ export class DsBridge {
   invalidate(): void {
     if (this.invalid) return;
     this.invalid = true; this.state = 'blocked'; this.ready = [];
-    const recoveries: Callback<object>[] = [];
-    this.slideSyncRecoveries.forEach((callback: Callback<object>) => recoveries.push(callback));
-    recoveries.forEach((callback: Callback<object>) =>
-      callback(this.error('Slide recovery host is no longer available', 'SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED')));
+    this.cancelSlideSyncRecoveries('SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED');
     this.slideDiagnostics?.cancel(new Error('HostInvalid'));
     this.cancelJoinDeadline();
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
@@ -661,6 +660,12 @@ export class DsBridge {
     const callbacks = this.closeCallbacks; this.closeCallbacks = undefined;
     callbacks?.forEach((callback: Callback<object>) => callback(this.error('HostInvalid')));
     this.dsInitBridge.invalidate();
+  }
+  private cancelSlideSyncRecoveries(code: string): void {
+    const recoveries: Callback<object>[] = [];
+    this.slideSyncRecoveries.forEach((callback: Callback<object>) => { recoveries.push(callback); });
+    recoveries.forEach((callback: Callback<object>) =>
+      callback(this.error('Slide recovery is no longer active', code)));
   }
   /** The SDK component/renderer is gone; no old JS reply is required. */
   destroy(): void {

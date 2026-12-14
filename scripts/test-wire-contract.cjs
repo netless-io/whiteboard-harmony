@@ -508,11 +508,11 @@ test('Slide sync recovery preserves scoped IDs, success, and string error codes 
   return e;
 });
 
-function installPendingSlideRecovery(e) {
+function installPendingSlideRecovery(e, appId = 'app', slideId = 'slide') {
   let finish;
   let calls = 0;
-  e.context.window.manager.queryOne = id => id === 'app' ? { kind: 'Slide', isDestroyed: false, appResult: {
-    slide: () => ({ slideId: 'slide' }),
+  e.context.window.manager.queryOne = id => id === appId ? { kind: 'Slide', isDestroyed: false, appResult: {
+    slide: () => ({ slideId }),
     recoverSlideSync() { calls++; return new Promise(resolve => { finish = resolve; }); },
   }} : undefined;
   Object.assign(e.context, e.scoped, { roomNamespace: 'room', logger() {} });
@@ -602,6 +602,41 @@ test('Slide recovery renderer invalidation wins over a later dispatch rejection'
   assert.equal(e.native.slideSyncRecoveries.size, 0);
   transport.runJavaScript = original;
   return e;
+});
+
+test('Slide recovery ends on room leave without waiting for JS and ignores late success', async () => {
+  const e = environment(); await e.join();
+  const fixture = installPendingSlideRecovery(e);
+  const pending = e.controller.recoverSlideSync('app', 'slide');
+  const cancelled = assert.rejects(pending, error => error.code === 'SLIDE_SYNC_RECOVERY_CANCELLED');
+  await flushRecovery();
+  await e.controller.leaveRoom(); await cancelled;
+  assert.equal(e.native.slideSyncRecoveries.size, 0);
+  assert.equal(e.native.dsInitBridge.handlerMap.size, 0);
+  fixture.finish(); await flushRecovery();
+  assert.equal(e.native.slideSyncRecoveries.size, 0);
+  e.native.destroy(); return e;
+});
+
+test('Slide recovery is retired before close timeout replacement and new room recovery works', async () => {
+  const e = environment({ holdClose: true }); await e.join();
+  const old = installPendingSlideRecovery(e);
+  const pending = e.controller.recoverSlideSync('app', 'slide');
+  const cancelled = assert.rejects(pending, error => error.code === 'SLIDE_SYNC_RECOVERY_CANCELLED');
+  await flushRecovery();
+  const joining = e.join({ uid: 'replacement-reader' });
+  await flushRecovery();
+  assert.equal(e.closeCount, 1);
+  await cancelled;
+  e.timeoutLeave(); await joining;
+  old.finish(); e.closeReplies[0](); await flushRecovery();
+  assert.equal(e.native.slideSyncRecoveries.size, 0);
+  const current = installPendingSlideRecovery(e, 'replacement-app', 'replacement-slide');
+  const retry = e.controller.recoverSlideSync('replacement-app', 'replacement-slide');
+  await flushRecovery(); current.finish(); await retry;
+  assert.equal(e.native.slideSyncRecoveries.size, 0);
+  assert.equal(e.native.dsInitBridge.handlerMap.size, 0);
+  e.native.destroy(); return e;
 });
 
 test('Slide errors preserve enum, message, ID and zero/unknown indices through real message JSON', async () => {

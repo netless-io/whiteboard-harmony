@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-14",
+  "bridgeCommit": "3b2290de334398083d9d9c161581f2d15369ba41",
+  "appSlide": "0.2.112",
+  "coverageLimits": [
+    "No current physical-device rerun",
+    "No Harmony HAR/HAP build: toolchain unavailable"
+  ],
+  "sourceFiles": {
+    "library/src/main/ets/DsBridge.ets": "cdefc45b86cbe6a2e418e9759c5f6a0899bb3c43b7dcf16dbe5261f88d92e8b5",
+    "scripts/test-wire-contract.cjs": "a36f8d04519ed9863422e8c1bd95d0d73b90b5a891b4617829aed70cca8ac120"
+  },
+  "roomCloseRecovery": {
+    "settlement": "SLIDE_SYNC_RECOVERY_CANCELLED",
+    "phase": "Room enters closing, before a replacement generation is admitted",
+    "lateReplies": "ignored",
+    "tested": [
+      "normal leave with no recovery reply",
+      "close timeout followed by Room replacement",
+      "new Room recovery succeeds with different appId/slideId"
+    ]
+  },
+  "wireContractTests": {
+    "passed": 39,
+    "scope": "Actual ArkTS transport and pinned Bridge handlers with a controlled WebController"
+  }
+}
