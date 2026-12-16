@@ -1,0 +1,151 @@
+{
+  "date": "2026-12-14",
+  "nativeSourceCommit": "e327d81577e7d180c605a07e85b1f2fd651470e1",
+  "nativeTree": "c2cc4c9abae367708991b37ee774d45d4f73c25f",
+  "bridgeCommit": "3b2290de334398083d9d9c161581f2d15369ba41",
+  "appSlide": "0.2.112",
+  "sdkVersion": "0.2.18",
+  "device": {
+    "model": "DMG-W00",
+    "system": "OpenHarmony-6.1.1.120",
+    "api": 24,
+    "transport": "USB"
+  },
+  "build": {
+    "host": "libin",
+    "clt": "6.1.1.280",
+    "har": "passed",
+    "hap": "passed",
+    "productionArkTSFilesMatched": 13,
+    "qaChanges": [
+      "QA app bundle name",
+      "QA callback order adapter; public recovery API and resource hash probe"
+    ],
+    "nativeLibraryModifiedForQA": false
+  },
+  "artifacts": [
+    {
+      "artifact": "whiteboard-harmony-qa-e327d81-unsigned.hap",
+      "format": "zip",
+      "sha256": "5031ce6f09335c7f8a356f918a3731685042efd936c76a555707db219773575a",
+      "bridgeAssetsMatched": 13,
+      "productionDsBridgeSourceMatched": false
+    },
+    {
+      "artifact": "whiteboard-harmony-e327d81.har",
+      "format": "tar",
+      "sha256": "1e12c4efc926aaf88d4753b7d84bde0f651465873525ae6b446f3d8912e6b0b8",
+      "bridgeAssetsMatched": 13,
+      "productionDsBridgeSourceMatched": false
+    }
+  ],
+  "signedHapSha256": "8570d9ada8537f48621bcb53654bad764f1dbb8be1a70e3f1ae478e45d92bd01",
+  "debugProfileCoversDevice": true,
+  "vendorSignatureVerification": "passed",
+  "installation": "hdc install -r succeeded",
+  "runtimeBridgeFilesMatched": 13,
+  "scenarios": [
+    {
+      "mode": "recover",
+      "status": "passed",
+      "sdkVersion": "0.2.18",
+      "callback": {
+        "appIdMatched": true,
+        "slideIdPresent": true,
+        "pageIndex": 4,
+        "isPreload": false,
+        "attempts": 4,
+        "studentWritable": false
+      },
+      "recoveryCode": "recovered",
+      "roomDisabled": true,
+      "recordingDisabled": true,
+      "nativePage": 4,
+      "runtimeBridgeFilesMatched": 13,
+      "screenshotSha256": "cddd0c2963159b4ac37d4795bb426e01e5ce0ba3d0b903d0a4d0e14ca398a5e9"
+    },
+    {
+      "mode": "follow",
+      "status": "passed",
+      "sdkVersion": "0.2.18",
+      "callback": {
+        "appIdMatched": true,
+        "slideIdPresent": true,
+        "pageIndex": 4,
+        "isPreload": false,
+        "attempts": 4,
+        "studentWritable": false
+      },
+      "recoveryCode": "SLIDE_SYNC_RECOVERY_CANCELLED",
+      "roomDisabled": true,
+      "recordingDisabled": true,
+      "nativePage": 6,
+      "teacherPages": [
+        5,
+        6
+      ],
+      "heldRequests": 1,
+      "completionBeforeTurns": false,
+      "runtimeBridgeFilesMatched": 13,
+      "screenshotSha256": "93b35ea57860e815263e34422c3a058c6339a3ecfd721bc4b3074fbc1ac39662"
+    },
+    {
+      "mode": "leave",
+      "status": "passed",
+      "sdkVersion": "0.2.18",
+      "callback": {
+        "appIdMatched": true,
+        "slideIdPresent": true,
+        "pageIndex": 4,
+        "isPreload": false,
+        "attempts": 4,
+        "studentWritable": false
+      },
+      "recoveryCode": "SLIDE_SYNC_RECOVERY_CANCELLED",
+      "roomDisabled": true,
+      "recordingDisabled": true,
+      "roomState": "idle",
+      "heldRequests": 1,
+      "recoveryReplyCount": 1,
+      "runtimeBridgeFilesMatched": 13,
+      "screenshotSha256": "a1932e90e649d14473acd54a7b6be86b8f3932631c6070f295f12cc4b7652960"
+    }
+  ],
+  "visualChecks": {
+    "page4": "Learning objectives slide visible",
+    "page6": "Story slide visible"
+  },
+  "cleanup": {
+    "harmonyQaDataCleared": true,
+    "privateRoomFixtureAbsent": true,
+    "hdcForwardsEmpty": true,
+    "harmonyQaProcessStopped": true,
+    "teacherFixtureAbsent": true,
+    "taskOwnedTeacherEmulatorStopped": true,
+    "testRoomsDisabled": 3,
+    "recordingDisabled": true,
+    "localRoomFixturesRemoved": true
+  },
+  "sourceFiles": {
+    "library/src/main/ets/DsBridge.ets": "b962d6c7cd7b033fbca6abe6d4b600d9c00b1642f55869a78c3ea494540908a1",
+    "library/src/main/ets/JsInterfaces.ets": "13502f23b5d5eef0423a092c5243b09792e65d796f8c7e1ecfb11fccfe134bd7",
+    "library/src/main/ets/Logger.ets": "58db9dfd9df5a30ee56f082d412cd603d67c978139713bb0a3f2537f3481c031",
+    "library/src/main/ets/SDKError.ets": "0f1a57bca7ffe457951b944b0187eec9130cd8373658864c77d1d0a00cf7a070",
+    "library/src/main/ets/SlideAppOptions.ets": "d06aafa33dd04430e64598335ebbb2647e575a6e55d31d6849f7dc483181ec83",
+    "library/src/main/ets/SlideAudioBridge.ets": "4fc777e5855b33e4c7c136a7baadaee2752a18f053161fce01cc606fdb7323a1",
+    "library/src/main/ets/SlideDiagnostics.ets": "6d165bd7a8f0dc7264f0c2a304612959c7f4137f3fef727c15e64f907b64d564",
+    "library/src/main/ets/Types.ets": "211117b7e6b7d82f985f8bbd4825ac4cde5737d2861fec0b76dbbc207e97cbe9",
+    "library/src/main/ets/Whiteboard.ets": "fd1ed82fb33f6d21d144fc715f66685d59bf62b52cf5edf237a6d2c98f16c52e",
+    "library/src/main/ets/WhiteboardCallbacks.ets": "e8abe228338f00b4c585e34b14b48e3133ca2dc963ec9faa7b76cb5b3c32c9d6",
+    "library/src/main/ets/WhiteboardController.ets": "e88875badfa9da29d85f5415496cf0e19395b8f3536a3461ae6762094602269a",
+    "library/src/main/ets/WhiteboardJoinOptions.ets": "2a17fc75bcec3344088243a70666d44a128f17468b10e49c617840535bcec4cd",
+    "library/src/main/ets/WhiteboardOptions.ets": "9a707c85fbb0977cad0b978566507dc60fd2f0741a1ef4e07c26d50e29b21ac9"
+  },
+  "coverageLimits": [
+    "Controlled resource HTTP 503 and held requests; not a whole-device network outage",
+    "No forced renderer process termination on this device",
+    "Synchronous startup dispatch failures and pre-handshake errors remain covered by the separate 46-case offline suite",
+    "Direct installed HAP hash readback unavailable due to device file service permissions; installation success, live SDK version and Native ResourceManager hashes verified"
+  ],
+  "publication": "No SDK or npm release and no PR merge"
+}

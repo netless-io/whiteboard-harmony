@@ -25,7 +25,7 @@ class LifecycleMarker { __whiteScope: LifecycleScope = new LifecycleScope(); }
 class LifecycleEnvelope { scope: LifecycleScope = new LifecycleScope(); value?: ESObject; }
 class LifecycleState { state: string = ''; }
 class LifecycleDocument { documentId: string = ''; supportsIllusionQueueLength?: boolean; }
-class LifecycleErrorInfo { message: string = ''; }
+class LifecycleErrorInfo { message: string = ''; code?: string; }
 class LifecycleErrorResult { __error: LifecycleErrorInfo = new LifecycleErrorInfo(); }
 class NativeCompletionHandler {
   complete: (result: ESObject) => void;
@@ -79,6 +79,7 @@ export class DsBridge {
   private preloadObserved: boolean = false;
   private preloadDelivered: boolean = false;
   private slideDiagnostics?: SlideDiagnostics;
+  private slideSyncRecoveries: Map<string, Callback<object>> = new Map<string, Callback<object>>();
 
   setDocumentRecovery(action: () => void): void { this.recoverDocument = action; }
   private recoverNavigation(): void {
@@ -463,7 +464,12 @@ export class DsBridge {
       (scope.generation === 0 || scope.generation === this.scope.generation);
   }
 
-  private error(message: string): object { const result: LifecycleErrorResult = new LifecycleErrorResult(); result.__error.message = message; return JSON.stringify(result) as ESObject; }
+  private error(message: string, code?: string): object {
+    const result: LifecycleErrorResult = new LifecycleErrorResult();
+    result.__error.message = message;
+    result.__error.code = code;
+    return JSON.stringify(result) as ESObject;
+  }
 
   /** Explicit initialization replaces the previous Room, including a detached component with the same identity. */
   initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now()): boolean {
@@ -604,6 +610,8 @@ export class DsBridge {
     if (this.closeCallbacks) { this.closeCallbacks.push(handler); return; }
     if (this.state === 'idle') { handler('{}' as ESObject); return; }
     this.state = 'closing'; this.closeCallbacks = [handler];
+    // A reused WebView must not retain recoveries from the Room being closed.
+    this.cancelSlideSyncRecoveries('SLIDE_SYNC_RECOVERY_CANCELLED');
     this.cancelJoinDeadline();
     const pending = this.pending; this.pending = undefined; pending?.(this.error('Cancelled'));
     if (pending) this.cancelPreparation();
@@ -640,6 +648,7 @@ export class DsBridge {
   invalidate(): void {
     if (this.invalid) return;
     this.invalid = true; this.state = 'blocked'; this.ready = [];
+    this.cancelSlideSyncRecoveries('SLIDE_SYNC_RECOVERY_INSTANCE_INVALIDATED');
     this.slideDiagnostics?.cancel(new Error('HostInvalid'));
     this.cancelJoinDeadline();
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
@@ -651,6 +660,12 @@ export class DsBridge {
     const callbacks = this.closeCallbacks; this.closeCallbacks = undefined;
     callbacks?.forEach((callback: Callback<object>) => callback(this.error('HostInvalid')));
     this.dsInitBridge.invalidate();
+  }
+  private cancelSlideSyncRecoveries(code: string): void {
+    const recoveries: Callback<object>[] = [];
+    this.slideSyncRecoveries.forEach((callback: Callback<object>) => { recoveries.push(callback); });
+    recoveries.forEach((callback: Callback<object>) =>
+      callback(this.error('Slide recovery is no longer active', code)));
   }
   /** The SDK component/renderer is gone; no old JS reply is required. */
   destroy(): void {
@@ -714,7 +729,40 @@ export class DsBridge {
     }, (error: Error) => finish(this.error(error.message)));
   }
 
-  callHandler(method: string, args: ESObject[] | null, handler?: Callback<object>): void {
+  private callSlideSyncRecovery(args: ESObject[] | null, handler: Callback<object>,
+    onDispatchError?: (error: Error) => void): void {
+    if (this.scope.documentId.length === 0) {
+      handler(this.error('StaleScope'));
+      return;
+    }
+    const identifier: string = util.generateRandomUUID();
+    let cancel: (() => void) | undefined;
+    const complete: Callback<object> = (result: object): void => {
+      if (!this.slideSyncRecoveries.delete(identifier)) return;
+      cancel?.();
+      handler(result);
+    };
+    const failed = (error: Error): void => {
+      if (!this.slideSyncRecoveries.has(identifier)) return;
+      if (!onDispatchError) {
+        complete(this.error(error.message, 'SLIDE_SYNC_RECOVERY_FAILED'));
+        return;
+      }
+      this.slideSyncRecoveries.delete(identifier);
+      cancel?.();
+      onDispatchError(error);
+    };
+    this.slideSyncRecoveries.set(identifier, complete);
+    try {
+      cancel = this.send('room.recoverSlideSync', args, complete, failed);
+      if (!this.slideSyncRecoveries.has(identifier)) cancel?.();
+    } catch (error) {
+      failed(error as Error);
+    }
+  }
+
+  callHandler(method: string, args: ESObject[] | null, handler?: Callback<object>,
+    onDispatchError?: (error: Error) => void): void {
     if (method === 'sdk.joinRoom' && this.sdkOptions && args?.[0]) {
       this.initializeRoom(this.sdkOptions, args[0] as object, handler ?? (() => {})); return;
     }
@@ -727,7 +775,11 @@ export class DsBridge {
       if (this.scope.documentId.length === 0) { handler?.(this.error('StaleScope')); return; }
       if (!this.supportsIllusionQueueLength) { handler?.(this.error('UnsupportedBridgeMethod')); return; }
     }
-    this.send(method, args, handler);
+    if (method === 'room.recoverSlideSync' && handler) {
+      this.callSlideSyncRecovery(args, handler, onDispatchError);
+      return;
+    }
+    this.send(method, args, handler, onDispatchError);
   }
 
 }
@@ -767,19 +819,34 @@ export class DsInitBridge {
 
   hasNativeMethod = (obj: object): boolean => this.dsBridge.hasNativeMethod(obj);
   dispatchStartupQueue = (): void => {
-    this.callList?.forEach(info => this.dispatchJavascriptCall(info));
-    this.callList = null;
+    const calls = this.callList;
+    while (calls && calls.length > 0 && this.callList === calls) {
+      // Remove first: a failure callback can cancel another queued call.
+      const call = calls.shift();
+      if (!call) continue;
+      try {
+        this.dispatchJavascriptCall(call);
+      } catch (error) {
+        this.handlerMap.delete(call.callbackId);
+        try { Logger.error('js startup dispatch error', error as Error); } catch (_) {}
+      }
+    }
+    if (this.callList === calls) this.callList = null;
   };
   invalidate(): void { this.callList = []; this.handlerMap.clear(); }
   public dsinit = (): void => {
     this.dispatchStartupQueue();
   };
   private dispatchJavascriptCall = (call: Call): void => {
-    const pending = this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
-    if (call.onDispatchError) {
-      pending.catch((error: Error): void => {
-        if (this.handlerMap.delete(call.callbackId)) call.onDispatchError?.(error);
-      });
+    const failed = (error: Error): void => {
+      if (this.handlerMap.delete(call.callbackId)) call.onDispatchError?.(error);
+    };
+    try {
+      const pending = this.webController.runJavaScript(`window._handleMessageFromNative(${JSON.stringify(call)})`);
+      if (call.onDispatchError) pending.catch(failed);
+    } catch (error) {
+      if (!call.onDispatchError) throw error as Error;
+      failed(error as Error);
     }
   };
   public returnValue = (obj: CallResponse): void => {

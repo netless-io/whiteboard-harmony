@@ -1,0 +1,47 @@
+{
+  "date": "2026-12-14",
+  "baseCommit": "22e2bd8e3a843b98a698cb17292f101f4059c2b5",
+  "bridgeCommit": "3b2290de334398083d9d9c161581f2d15369ba41",
+  "appSlide": "0.2.112",
+  "sourceFiles": {
+    "library/src/main/ets/DsBridge.ets": "b962d6c7cd7b033fbca6abe6d4b600d9c00b1642f55869a78c3ea494540908a1",
+    "scripts/test-wire-contract.cjs": "5691b6ba92e4fcdcb5362b1a0d62d2f79c6efdd9fd67fcaac5282f8142fc6214"
+  },
+  "offlineScripts": {
+    "passed": 8,
+    "total": 8
+  },
+  "wireContractTests": {
+    "passed": 46,
+    "added": [
+      "startup queue continues after sync dispatch failure and ignores late replies",
+      "startup queue continues after async dispatch failure and ignores late replies",
+      "startup failure can cancel another queued call without skipping the remaining call",
+      "startup queue continues after a legacy dispatch exception while direct calls still throw",
+      "Slide recovery before the initial handshake preserves StaleScope without queueing"
+    ],
+    "scope": "Actual transpiled ArkTS and pinned Bridge handlers with controlled WebController"
+  },
+  "negativeControls": {
+    "source": "pre-fix production DsBridge with the new regression cases",
+    "startupSyncDispatch": {
+      "exitCode": 1,
+      "failure": "StartupDispatchFailure escapes startup queue"
+    },
+    "beforeHandshakeRecovery": {
+      "exitCode": 1,
+      "failure": "Expected StaleScope but received SLIDE_SYNC_RECOVERY_FAILED"
+    }
+  },
+  "behavior": {
+    "dispatchFailures": "Synchronous throws and asynchronous rejections use the existing one-shot dispatch error callback",
+    "startupQueue": "Processes remaining calls after a failed dispatch and honors cancellation",
+    "beforeHandshake": "Rejects with StaleScope; no recovery registration, queueing or automatic replay"
+  },
+  "coverageLimits": [
+    "No current physical-device rerun",
+    "No Harmony HAR/HAP build: local toolchain unavailable"
+  ],
+  "bridgeAssetsChanged": false,
+  "packageVersionChanged": false
+}
