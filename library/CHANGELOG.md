@@ -1,3 +1,10 @@
+## [0.2.19] - 2026-12-17
+
+- 修复老师在最后一个动画结束前后连续点击下一步，导致学生停留在上一页的问题。
+- 资源重试耗尽回调新增应用、幻灯片实例、页码和预加载标记。资源恢复后可调用 `WhiteboardController.recoverSlideSync` 继续同步。
+- 退房或销毁宿主时结束仍在等待的恢复请求。
+- 内嵌 Bridge `7e4a8a9`，使用 app-slide `0.2.113` 和 Slide `1.4.68`。
+
 ## [0.2.18] - 2026-12-09
 
 - 新增 `WhiteboardController.registerAppWithParams`，支持在入房前注册自定义多窗口应用。
