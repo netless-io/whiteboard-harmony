@@ -1,6 +1,12 @@
 # PPT 资源失败后的同步恢复
 
-本次接入固定 Bridge `3b2290de334398083d9d9c161581f2d15369ba41`，内置正式版 `@netless/app-slide@0.2.112`。资源目录和 `carrot.yml` 使用同一提交。
+内嵌 Bridge `1731d818d13430e27b30e1fbd0681b90302ce4f6`，使用 `@netless/app-slide@0.2.113`。资源目录和 `carrot.yml` 对应同一提交。
+
+## 监听本端渲染进度
+
+入房前通过`WhiteboardCallbacks` 或其 `setSlideListener` 注册监听，以便收到首屏通知。`onSlideRenderStart` 和 `onSlideRenderEnd` 依次传入窗口 ID `appId` 和从 1 开始的页码 `pageIndex`。开始时可启动加载计时，成功完成时按窗口和页码收起提示。
+
+渲染失败时可能没有完成通知，请一并处理 `onSlideError`。`onSlideError` 保留原有四个参数，末尾增加可选的 `appId`。两个入口都注册时会各自收到通知。恢复仍使用资源重试耗尽通知中的 `appId` 和 `slideId`。
 
 ## 监听资源失败
 

@@ -810,7 +810,13 @@ export interface SlideListener {
   /**
    * Slide 加载错误回调。未知类型为 UNKNOWN；slideIndex 保留底层 0，缺失或无效时为 -1。
    */
-  onSlideError?(type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number): void;
+  onSlideError?(type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number, appId?: string): void;
+
+  /** 本端开始渲染指定课件页，pageIndex 从 1 开始。 */
+  onSlideRenderStart?(appId: string, pageIndex: number): void;
+
+  /** 本端成功渲染指定课件页，渲染失败时可能没有完成回调。 */
+  onSlideRenderEnd?(appId: string, pageIndex: number): void;
 
   /**
    * Slide 页面状态变化回调。

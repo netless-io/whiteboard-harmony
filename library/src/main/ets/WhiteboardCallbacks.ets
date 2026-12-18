@@ -137,8 +137,12 @@ export class WhiteboardCallbacks {
 
   /** 可选 Slide 监听器；通知事件也会分发给直接回调；URL 拦截优先使用直接回调。 */
   slideListener?: SlideListener;
-  /** Slide 渲染错误。未知类型为 UNKNOWN；保留非负 32 位整数索引，缺失或无效时为 -1。 */
-  onSlideError?: (type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number) => void;
+  /** Slide 错误。appId 标识出错的课件窗口，无法确定时省略。无效索引为 -1。 */
+  onSlideError?: (type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number, appId?: string) => void;
+  /** 本端开始渲染指定课件页，pageIndex 从 1 开始。 */
+  onSlideRenderStart?: (appId: string, pageIndex: number) => void;
+  /** 本端成功渲染指定课件页，pageIndex 从 1 开始。 */
+  onSlideRenderEnd?: (appId: string, pageIndex: number) => void;
   /** Slide 资源加载重试耗尽；与通用 onSlideError 分开通知。 */
   onSlideResourceMaxRetries?: (url: string, message: string, jsStack?: string, appId?: string,
     slideId?: string, pageIndex?: number | null, isPreload?: boolean) => void;
@@ -283,8 +287,18 @@ export class WhiteboardCallbacks {
     return this;
   }
 
+  setOnSlideRenderStart(callback: (appId: string, pageIndex: number) => void): WhiteboardCallbacks {
+    this.onSlideRenderStart = callback;
+    return this;
+  }
+
+  setOnSlideRenderEnd(callback: (appId: string, pageIndex: number) => void): WhiteboardCallbacks {
+    this.onSlideRenderEnd = callback;
+    return this;
+  }
+
   setOnSlideError(
-    callback: (type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number) => void,
+    callback: (type: SlideErrorType, errorMsg: string, slideId: string, slideIndex: number, appId?: string) => void,
   ): WhiteboardCallbacks {
     this.onSlideError = callback;
     return this;

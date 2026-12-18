@@ -518,6 +518,43 @@ test('real event envelopes decode string/object payload and ignore old generatio
   assert.equal(e.callbacks.length, 3); assert.deepEqual(e.callbacks[0], ['slide', 'slide-fixture', 2, 12]);
   assert.equal(e.callbacks[2][1].status, 'success'); await e.controller.disconnect(); return e;
 });
+test('Slide render callbacks reach Harmony during the scoped join and validate page payloads', async () => {
+  const e = environment({ holdJoin: true });
+  const listener = [];
+  e.nativeCallbacks.setSlideListener({
+    onSlideRenderStart: (...args) => listener.push(['start', ...args]),
+    onSlideRenderEnd: (...args) => listener.push(['end', ...args]),
+  });
+  e.nativeCallbacks.setOnSlideRenderStart((...args) => e.callbacks.push(['start', ...args]))
+    .setOnSlideRenderEnd((...args) => e.callbacks.push(['end', ...args]));
+  e.controller.configureSdk({ appIdentifier: 'synthetic-app', region: 'cn-hz' }, () => {});
+  const joining = e.controller.joinRoom({
+    roomUuid: 'synthetic-room', roomToken: 'synthetic-token', uid: randomUUID(), region: 'cn-hz',
+  });
+  for (let i = 0; i < 30 && e.joinReplies.length === 0; i++) await Promise.resolve();
+  assert.equal(e.native.state, 'joining');
+  const scope = plain(e.native.scope);
+  const emit = e.scoped.scopedCall(scope);
+  const value = { appId: 'slide-fixture', pageIndex: 1 };
+  emit('sdk.slideRenderStart', value);
+  emit('sdk.slideRenderEnd', value);
+  for (const pageIndex of [0, -1, 1.5, '2', true, 2147483648, null]) {
+    emit('sdk.slideRenderStart', { ...value, pageIndex });
+  }
+  emit('sdk.slideRenderEnd', { ...value, appId: ' ' });
+  e.scoped.scopedCall({ ...scope, generation: 0 })('sdk.slideRenderEnd', value);
+  e.scoped.scopedCall({ ...scope, generation: 99 })('sdk.slideRenderEnd', value);
+  assert.deepEqual(e.callbacks, [['start', 'slide-fixture', 1], ['end', 'slide-fixture', 1]]);
+  assert.deepEqual(listener, e.callbacks);
+  e.joinReplies[0]();
+  await joining;
+  emit('sdk.slideRenderStart', { ...value, pageIndex: 2 });
+  emit('sdk.slideRenderEnd', { ...value, pageIndex: 2 });
+  assert.deepEqual(listener.slice(-2), [['start', 'slide-fixture', 2], ['end', 'slide-fixture', 2]]);
+  assert.deepEqual(listener, e.callbacks);
+  await e.controller.disconnect();
+  return e;
+});
 test('real Bridge retry and link callbacks reach public Harmony callbacks and optional listener', async () => {
   const e = environment(); await e.join();
   const direct = [], listener = [];
@@ -821,6 +858,13 @@ test('Slide errors preserve enum, message, ID and zero/unknown indices through r
   e.scoped.call('sdk.postMessage', { type: 'unrelated' });
   e.scoped.scopedCall({ documentId: 'stale', generation: 1 })('sdk.postMessage', { type: '@slide/_error_' });
   assert.equal(direct.length, 10);
+  e.scoped.scopedCall(e.native.scope)('sdk.postMessage', JSON.stringify({
+    type: '@slide/_error_', errorType: 'RESOURCE_ERROR', errorMsg: 'render failed',
+    slideId: 'slide-id', slideIndex: 1, appId: 'window-a',
+  }));
+  assert.equal(direct.length, 11);
+  assert.deepEqual(direct.at(-1), ['RESOURCE_ERROR', 'render failed', 'slide-id', 1, 'window-a']);
+  assert.deepEqual(listener, direct);
   e.nativeCallbacks.setSlideListener(undefined);
   e.scoped.call('sdk.postMessage', { type: '@slide/_error_' });
   assert.deepEqual(direct.at(-1), ['UNKNOWN', '', '', -1]);
