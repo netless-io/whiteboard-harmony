@@ -22,16 +22,15 @@
 
 ## 多窗口教具的自定义字体
 
-开启 `useMultiViews` 和 `enableAppliancePlugin` 后，通过 `appliancePluginOptions.extras.textEditor` 注册字体。使用教具预加载时，在初始化 SDK 前传入配置。各端应使用相同的字体名称、文件和回退顺序。
+开启 `useMultiViews` 和 `enableAppliancePlugin` 后，通过 `appliancePluginOptions.extras.textEditor` 注册字体。各端应使用相同的字体名称、文件和回退顺序。
+
+默认关闭教具预加载，Room 配置可以覆盖 SDK 级字段。显式开启 `enablePreLoadAppliancePlugin` 后，若 Bridge 已取得首次配置快照，本次 WebView 文档沿用该快照，后续 Room 的字体列表和加载超时不会覆盖它。应在初始化 SDK 前配置字体。若预准备尚未取得快照并回退到正常入房流程，则按 Room 配置合并。
 
 ```ts
 import { ApplianceTextEditorOptions, WhiteboardOptions, WindowParams } from '@shengwang/whiteboard'
 
 function configureFonts(options: WhiteboardOptions): void {
   const textEditor: ApplianceTextEditorOptions = {
-    showFloatBar: false,
-    canSelectorSwitch: false,
-    rightBoundBreak: true,
     extendFontFaces: [
       { fontFamily: 'Noto Sans SC', src: 'https://example.com/fonts/sc.woff2' },
       { fontFamily: 'Noto Emoji', src: 'https://example.com/fonts/emoji.woff2' }

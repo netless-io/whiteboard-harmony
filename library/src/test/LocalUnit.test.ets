@@ -368,6 +368,24 @@ export default function localUnitTest() {
       expect(roomJson.includes('"appliancePluginOptions":{"extras":{"useWorker":"auto","useSimple":false}}')).assertTrue();
     });
 
+    it('appliance_text_fonts_can_be_configured_without_interaction_overrides', 0, () => {
+      const options: WhiteboardOptions = { appIdentifier: "app", roomUuid: "uuid", roomToken: "test", uid: "uid", region: Region.CN_HZ };
+      const text: ApplianceTextEditorOptions = {
+        extendFontFaces: [{ fontFamily: 'Noto Sans SC', src: 'https://example.com/sc.woff2' }],
+        loadFontFacesTimeout: 12000
+      };
+      options.appliancePluginOptions = { extras: { textEditor: text } };
+      const sdkJson = JSON.stringify(buildSdkOptions(options));
+      const roomJson = JSON.stringify(buildRoomOptions(options));
+      for (const json of [sdkJson, roomJson]) {
+        expect(json.includes('"extendFontFaces"')).assertTrue();
+        expect(json.includes('"loadFontFacesTimeout":12000')).assertTrue();
+        expect(json.includes('"showFloatBar"')).assertFalse();
+        expect(json.includes('"canSelectorSwitch"')).assertFalse();
+        expect(json.includes('"rightBoundBreak"')).assertFalse();
+      }
+    });
+
     it('buildSdkOptions_preserves_region_map_and_optional_host_values', 0, () => {
       const options: WhiteboardOptions = {
         appIdentifier: 'app', roomUuid: 'uuid', roomToken: 'token', uid: 'uid', region: Region.SG,
