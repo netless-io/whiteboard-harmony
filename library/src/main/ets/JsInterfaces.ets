@@ -140,6 +140,30 @@ export class SdkJsInterface {
     this.notify(() => this.getSlideListener()?.onSlidePageStateChanged?.(appId, page, pageCount));
     this.notify(() => this.whiteboardCallbacks?.onSlidePageStateChanged?.(appId, page, pageCount));
   };
+  slideRenderStart = (args: string | object): void => {
+    this.dispatchSlideRender(args, true);
+  };
+
+  slideRenderEnd = (args: string | object): void => {
+    this.dispatchSlideRender(args, false);
+  };
+
+  private dispatchSlideRender(args: string | object, started: boolean): void {
+    const payload = this.slidePayload(args);
+    if (!payload) return;
+    const appId = payload.appId;
+    const pageIndex = payload.pageIndex;
+    if (typeof appId !== 'string' || appId.trim().length === 0 ||
+      typeof pageIndex !== 'number' || !Number.isInteger(pageIndex) || pageIndex < 1 || pageIndex > 2147483647) return;
+    if (started) {
+      this.notify(() => this.getSlideListener()?.onSlideRenderStart?.(appId, pageIndex));
+      this.notify(() => this.whiteboardCallbacks?.onSlideRenderStart?.(appId, pageIndex));
+    } else {
+      this.notify(() => this.getSlideListener()?.onSlideRenderEnd?.(appId, pageIndex));
+      this.notify(() => this.whiteboardCallbacks?.onSlideRenderEnd?.(appId, pageIndex));
+    }
+  }
+
   unifiedPageStateChange = (args: string | object): void => {
     const state = this.convertToJsonOrNull(args) as UnifiedPageStateChange | null;
     if (state) {
@@ -221,8 +245,15 @@ export class SdkJsInterface {
       const slideIndex: number = typeof jsonObject.slideIndex === 'number' && Number.isInteger(jsonObject.slideIndex)
         && jsonObject.slideIndex >= 0 && jsonObject.slideIndex <= 2147483647
         ? jsonObject.slideIndex : -1;
-      this.notify(() => this.getSlideListener()?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));
-      this.notify(() => this.whiteboardCallbacks?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));
+      const appId: string | undefined = typeof jsonObject.appId === 'string' && jsonObject.appId.trim().length > 0
+        ? jsonObject.appId : undefined;
+      if (appId === undefined) {
+        this.notify(() => this.getSlideListener()?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));
+        this.notify(() => this.whiteboardCallbacks?.onSlideError?.(errorType, errorMsg, slideId, slideIndex));
+        return;
+      }
+      this.notify(() => this.getSlideListener()?.onSlideError?.(errorType, errorMsg, slideId, slideIndex, appId));
+      this.notify(() => this.whiteboardCallbacks?.onSlideError?.(errorType, errorMsg, slideId, slideIndex, appId));
     }
   };
   private convertToSlideErrorType = (errorType: string): SlideErrorType => {

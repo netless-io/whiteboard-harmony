@@ -331,7 +331,9 @@ export class DsBridge {
             nameStr[1] === 'fireActionFrameResult');
         if (isRoomQueueEvent && (!envelope.scope || envelope.scope.generation === 0 ||
           this.state === 'idle')) return JSON.stringify(ret);
-        if (nameStr[0] === 'sdk' && nameStr[1] === 'roomInitializationProgress' &&
+        const isJoiningOrActiveEvent: boolean = nameStr[0] === 'sdk' &&
+          (nameStr[1] === 'roomInitializationProgress' || nameStr[1] === 'slideRenderStart' || nameStr[1] === 'slideRenderEnd');
+        if (isJoiningOrActiveEvent &&
           (!envelope.scope || envelope.scope.generation === 0 || (this.state !== 'joining' && this.state !== 'active'))) return JSON.stringify(ret);
         callbackScope = envelope.scope;
         if (nameStr[0] === 'sdk' && nameStr[1] === 'documentNavigating') {
