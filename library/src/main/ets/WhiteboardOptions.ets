@@ -170,10 +170,23 @@ export interface ApplianceBezierOptions {
   maxDrawCount: number;
 }
 
+/** A downloadable font registered for the WebView and active rendering workers. */
+export interface ApplianceFontFaceOptions {
+  /** Font family used in the whiteboard's CSS font-family list. */
+  fontFamily: string;
+  /** URL of the font file. */
+  src: string;
+}
+
 export interface ApplianceTextEditorOptions {
-  showFloatBar: boolean;
-  canSelectorSwitch: boolean;
-  rightBoundBreak: boolean;
+  showFloatBar?: boolean;
+  canSelectorSwitch?: boolean;
+  rightBoundBreak?: boolean;
+  /** With appliance preloading, configure fonts before initializing the SDK. A prepared snapshot takes precedence over Room options. */
+  /** Additional fonts to register. Set WindowParams.overwriteStyles to select a default family. */
+  extendFontFaces?: ApplianceFontFaceOptions[];
+  /** Font load timeout in milliseconds. Omit to use the Appliance Plugin default. */
+  loadFontFacesTimeout?: number;
 }
 
 export type VersionWorkerBlacklist = Record<string, number>;
@@ -243,7 +256,9 @@ export interface WhiteboardSdkOptions {
    * mainThread 不准备 Worker；useSimple 省略/true 仅 Full，false 为 Full + Sub。
    */
   enablePreLoadAppliancePlugin?: boolean;
-  /** 可选的 SDK 级教具配置；省略时使用插件默认值和动态配置，Room 可按字段覆盖。 */
+  /** SDK 级教具配置。未提前取得配置快照时，Room 可按字段覆盖。
+   * 显式预加载取得首次配置快照后，本次 WebView 文档使用该快照。字体列表和加载超时需在 SDK 初始化前配置。
+   */
   appliancePluginOptions?: AppliancePluginOptions;
   presentationAppOptions?: PresentationAppOptions;
   slideAppOptions?: SlideAppOptions;
@@ -277,6 +292,7 @@ export interface WhiteboardRoomOptions {
   timeout?: number;
   undoCacheScenesCount?: number;
   windowParams?: WindowParams;
+  /** Room 级教具配置。未提前取得配置快照时覆盖 SDK 配置；若已有预加载快照，则沿用快照。 */
   appliancePluginOptions?: AppliancePluginOptions;
   actionQueue?: ActionQueueOptions;
   /** Opt in to per-frame upload results. Disabled by default. */

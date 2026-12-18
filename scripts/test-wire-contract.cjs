@@ -146,9 +146,9 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
   const controller = new WhiteboardController(); controller.attachWhiteboard(native);
   const builders = requireModule('./WhiteboardJoinOptions');
   const options = { appIdentifier: 'synthetic-app', roomUuid: 'synthetic-room', roomToken: 'synthetic-token', uid: randomUUID(), region: 'cn-hz' };
-  async function join(overrides = {}) {
+  async function join(overrides = {}, roomOverrides = {}) {
     const input = { ...options, ...overrides };
-    const sdkOptions = builders.buildSdkOptions(input), roomOptions = builders.buildRoomOptions(input);
+    const sdkOptions = builders.buildSdkOptions(input), roomOptions = builders.buildRoomOptions({ ...input, ...roomOverrides });
     const before = JSON.stringify([sdkOptions, roomOptions]);
     const result = await new Promise(resolve => native.initializeRoom(sdkOptions, roomOptions, resolve));
     assert.equal(result, '{}'); assert.equal(JSON.stringify([sdkOptions, roomOptions]), before);
@@ -251,6 +251,81 @@ test('initialization callback preserves real JSON, source clocks and App identit
   await e.controller.disconnect(); events.onRoomInitializationProgress(event);
   assert.equal(e.callbacks.length, 1); return e;
 });
+test('appliance text fonts survive SDK and room JSON with order, URL and timeout intact', async () => {
+  const e = environment();
+  const textEditor = {
+    showFloatBar: false, canSelectorSwitch: false, rightBoundBreak: true,
+    extendFontFaces: [
+      { fontFamily: 'Noto Sans SC', src: 'https://example.invalid/sc.woff2?v=1&lang=zh' },
+      { fontFamily: 'Noto Emoji', src: 'https://example.invalid/emoji.woff2' },
+    ],
+    loadFontFacesTimeout: 12000,
+  };
+  const plugin = { extras: { textEditor } };
+  const windowParams = { overwriteStyles: 'html { font-family: "Noto Sans SC", "Noto Emoji", sans-serif; }' };
+  await e.join({ useMultiViews: true, enableAppliancePlugin: true, enablePreLoadAppliancePlugin: true,
+    appliancePluginOptions: plugin, windowParams });
+  const sdk = e.received.find(x => x.method === 'newWhiteSdk').args[0];
+  const room = e.received.find(x => x.method === 'joinRoom').args[0];
+  assert.deepEqual(sdk.appliancePluginOptions, plugin);
+  assert.deepEqual(room.appliancePluginOptions, plugin);
+  assert.deepEqual(room.windowParams, windowParams);
+  await e.controller.disconnect();
+  return e;
+});
+
+test('effective font options follow Bridge preparation and Room override rules', async () => {
+  // Execute the actual pinned Bridge option resolver. Only worker acquisition
+  // and rendering preparation are replaced, allowing an offline test.
+  const modules = new Map();
+  const loadBridge = name => {
+    if (name === 'ApplianceWorkerUrls') return { getApplianceWorkerUrls: async () => ({}) };
+    if (modules.has(name)) return modules.get(name).exports;
+    const mod = { exports: {} };
+    modules.set(name, mod);
+    new Function('require', 'module', 'exports', compile(pinned(name)))(
+      id => loadBridge(id.slice(2)), mod, mod.exports);
+    return mod.exports;
+  };
+  const { RoomPreparation, resolveApplianceOptionsForRoom } = loadBridge('RoomPreparation');
+  const fontA = { extendFontFaces: [{ fontFamily: 'SDK Font', src: 'https://example.invalid/a.woff2' }], loadFontFacesTimeout: 18000 };
+  const fontB = { extendFontFaces: [{ fontFamily: 'Room Font', src: 'https://example.invalid/b.woff2' }], loadFontFacesTimeout: 9000 };
+  const plugin = textEditor => ({ extras: { textEditor } });
+  for (const preload of [false, true]) {
+    for (const sdkText of [undefined, fontA]) {
+      const e = environment();
+      await e.join({
+        useMultiViews: true, enableAppliancePlugin: true, enablePreLoadAppliancePlugin: preload,
+        appliancePluginOptions: sdkText === undefined ? undefined : plugin(sdkText),
+      }, { appliancePluginOptions: plugin(fontB) });
+      const sdk = e.received.find(x => x.method === 'newWhiteSdk').args[0];
+      const room = e.received.find(x => x.method === 'joinRoom').args[0];
+      assert.deepEqual(room.appliancePluginOptions, plugin(fontB));
+      assert.deepEqual(sdk.appliancePluginOptions, sdkText === undefined ? undefined : plugin(sdkText));
+      let effective;
+      if (preload) {
+        const preparation = new RoomPreparation(async () => ({}));
+        await preparation.start(sdk);
+        effective = await preparation.resolveForRoom(sdk, room);
+      } else {
+        effective = await resolveApplianceOptionsForRoom(sdk, room);
+      }
+      assert.deepEqual(effective.extras.textEditor, preload ? sdkText : fontB);
+      if (effective.extras.textEditor) {
+        for (const key of ['showFloatBar', 'canSelectorSwitch', 'rightBoundBreak']) {
+          assert.ok(!Object.hasOwn(effective.extras.textEditor, key));
+        }
+      }
+      // If no snapshot was acquired, the normal Room resolver applies.
+      const deferred = new RoomPreparation(async () => ({}));
+      await deferred.start({ ...sdk, dynamicConfig: {} }, Promise.resolve({ state: { source: 'local' } }));
+      assert.deepEqual((await deferred.resolveForRoom(sdk, room)).extras.textEditor, fontB);
+      await e.controller.disconnect();
+    }
+  }
+  return environment();
+});
+
 test('actual JSON preserves explicit false, nested options, enums, omission and native T0', async () => {
   const e = environment();
   await e.join({ writable: false, disableDeviceInputs: false, useMultiViews: false,
