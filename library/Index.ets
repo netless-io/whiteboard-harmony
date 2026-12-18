@@ -19,6 +19,8 @@ export { SDKError } from "./src/main/ets/SDKError"
 export {
   DynamicConfigOptions,
   ActionQueueOptions,
+  ApplianceFontFaceOptions,
+  ApplianceTextEditorOptions,
   AppliancePencilEraserOptions,
   BuiltinAppPreloadKind,
   AppliancePluginExtrasOptions,

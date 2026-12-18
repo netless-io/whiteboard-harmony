@@ -251,6 +251,29 @@ test('initialization callback preserves real JSON, source clocks and App identit
   await e.controller.disconnect(); events.onRoomInitializationProgress(event);
   assert.equal(e.callbacks.length, 1); return e;
 });
+test('appliance text fonts survive SDK and room JSON with order, URL and timeout intact', async () => {
+  const e = environment();
+  const textEditor = {
+    showFloatBar: false, canSelectorSwitch: false, rightBoundBreak: true,
+    extendFontFaces: [
+      { fontFamily: 'Noto Sans SC', src: 'https://example.invalid/sc.woff2?v=1&lang=zh' },
+      { fontFamily: 'Noto Emoji', src: 'https://example.invalid/emoji.woff2' },
+    ],
+    loadFontFacesTimeout: 12000,
+  };
+  const plugin = { extras: { textEditor } };
+  const windowParams = { overwriteStyles: 'html { font-family: "Noto Sans SC", "Noto Emoji", sans-serif; }' };
+  await e.join({ useMultiViews: true, enableAppliancePlugin: true, enablePreLoadAppliancePlugin: true,
+    appliancePluginOptions: plugin, windowParams });
+  const sdk = e.received.find(x => x.method === 'newWhiteSdk').args[0];
+  const room = e.received.find(x => x.method === 'joinRoom').args[0];
+  assert.deepEqual(sdk.appliancePluginOptions, plugin);
+  assert.deepEqual(room.appliancePluginOptions, plugin);
+  assert.deepEqual(room.windowParams, windowParams);
+  await e.controller.disconnect();
+  return e;
+});
+
 test('actual JSON preserves explicit false, nested options, enums, omission and native T0', async () => {
   const e = environment();
   await e.join({ writable: false, disableDeviceInputs: false, useMultiViews: false,

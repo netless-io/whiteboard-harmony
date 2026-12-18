@@ -170,10 +170,22 @@ export interface ApplianceBezierOptions {
   maxDrawCount: number;
 }
 
+/** A downloadable font registered for the WebView and active rendering workers. */
+export interface ApplianceFontFaceOptions {
+  /** Font family used in the whiteboard's CSS font-family list. */
+  fontFamily: string;
+  /** URL of the font file. */
+  src: string;
+}
+
 export interface ApplianceTextEditorOptions {
   showFloatBar: boolean;
   canSelectorSwitch: boolean;
   rightBoundBreak: boolean;
+  /** Additional fonts to register. Set WindowParams.overwriteStyles to select a default family. */
+  extendFontFaces?: ApplianceFontFaceOptions[];
+  /** Font load timeout in milliseconds. Omit to use the Appliance Plugin default. */
+  loadFontFacesTimeout?: number;
 }
 
 export type VersionWorkerBlacklist = Record<string, number>;

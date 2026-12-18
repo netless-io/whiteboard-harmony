@@ -27,7 +27,7 @@ import {
   WindowAppParam,
   WindowOriginSize,
 } from '../main/ets/Types';
-import { HasBackgroundImageParams, RoomOptions, WhiteboardOptions } from '../main/ets/WhiteboardOptions';
+import { ApplianceFontFaceOptions, ApplianceTextEditorOptions, HasBackgroundImageParams, RoomOptions, WhiteboardOptions } from '../main/ets/WhiteboardOptions';
 
 class BridgeCallRecord {
   method: string
@@ -157,6 +157,11 @@ class TestSlideListener implements SlideListener {
 
 class FakeBridge {
   calls: BridgeCallRecord[] = [];
+  cancelledJoins: number = 0;
+
+  cancelPendingJoins(): void {
+    this.cancelledJoins++;
+  }
 
   callHandler(method: string, args: Object[] | null, handler?: Callback<object>): void {
     this.calls.push(new BridgeCallRecord(method, args, handler));
@@ -337,6 +342,23 @@ function encodeSceneMapPayload(items: SceneMapPayload[]): string {
 
 export default function localUnitTest() {
   describe('whiteboard_harmony_unit_tests', () => {
+    it('appliance_text_fonts_reach_both_join_options_without_changing_defaults', 0, () => {
+      const options: WhiteboardOptions = { appIdentifier: "app", roomUuid: "uuid", roomToken: "test", uid: "uid", region: Region.CN_HZ };
+      const text: ApplianceTextEditorOptions = { showFloatBar: false, canSelectorSwitch: false, rightBoundBreak: true };
+      options.appliancePluginOptions = { extras: { textEditor: text } };
+      expect(JSON.stringify(buildSdkOptions(options)).includes('extendFontFaces')).assertFalse();
+      expect(JSON.stringify(buildRoomOptions(options)).includes('loadFontFacesTimeout')).assertFalse();
+      const faces: ApplianceFontFaceOptions[] = [
+        { fontFamily: 'Noto Sans SC', src: 'https://example.com/sc.woff2' },
+        { fontFamily: 'Noto Emoji', src: 'https://example.com/emoji.woff2' }
+      ];
+      text.extendFontFaces = faces;
+      text.loadFontFacesTimeout = 12000;
+      const expected: string = '"textEditor":' + JSON.stringify(text);
+      expect(JSON.stringify(buildSdkOptions(options)).includes(expected)).assertTrue();
+      expect(JSON.stringify(buildRoomOptions(options)).includes(expected)).assertTrue();
+    });
+
     it('appliance_options_serialize_at_sdk_and_room_without_default_values', 0, () => {
       const options: WhiteboardOptions = { appIdentifier: "app", roomUuid: "uuid", roomToken: "test", uid: "uid", region: Region.CN_HZ };
       options.appliancePluginOptions = { extras: { useWorker: "auto", useSimple: false } };
@@ -462,7 +484,9 @@ export default function localUnitTest() {
       controller.attachWhiteboard(oldBridge as object as DsBridge);
       controller.attachWhiteboard(newBridge as object as DsBridge);
 
+      expect(oldBridge.cancelledJoins).assertEqual(1);
       controller.detachWhiteboard(oldBridge as object as DsBridge);
+      expect(newBridge.cancelledJoins).assertEqual(0);
       const promise: Promise<boolean> = controller.setWritable(true);
       newBridge.respond(toJsonString(createWritableResult()));
       await promise;

@@ -20,6 +20,35 @@
 2. 下载或克隆该项目到本地。
 3. 使用 DevEco Studio 打开项目并运行。
 
+## 多窗口教具的自定义字体
+
+开启 `useMultiViews` 和 `enableAppliancePlugin` 后，通过 `appliancePluginOptions.extras.textEditor` 注册字体。使用教具预加载时，在初始化 SDK 前传入配置。各端应使用相同的字体名称、文件和回退顺序。
+
+```ts
+import { ApplianceTextEditorOptions, WhiteboardOptions, WindowParams } from '@shengwang/whiteboard'
+
+function configureFonts(options: WhiteboardOptions): void {
+  const textEditor: ApplianceTextEditorOptions = {
+    showFloatBar: false,
+    canSelectorSwitch: false,
+    rightBoundBreak: true,
+    extendFontFaces: [
+      { fontFamily: 'Noto Sans SC', src: 'https://example.com/fonts/sc.woff2' },
+      { fontFamily: 'Noto Emoji', src: 'https://example.com/fonts/emoji.woff2' }
+    ],
+    loadFontFacesTimeout: 12000
+  }
+  options.useMultiViews = true
+  options.enableAppliancePlugin = true
+  options.appliancePluginOptions = { extras: { textEditor } }
+  options.windowParams = new WindowParams().setOverwriteStyles(
+    'html { font-family: "Noto Sans SC", "Noto Emoji", sans-serif; }'
+  )
+}
+```
+
+示例适用于新建配置。已有配置请将字段合入现有的 `extras` 和窗口样式。将示例 URL 换成允许 WebView 跨域读取的 HTTPS 字体文件地址。超时单位为毫秒，省略时使用插件默认值。字体注册完成后，`overwriteStyles` 中的 `font-family` 决定新建文字使用的字体。
+
 ## 贡献指南
 
 如果您在使用过程中遇到问题或有改进建议，欢迎通过以下方式贡献：
