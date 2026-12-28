@@ -275,6 +275,81 @@ if (sources.Lifecycle.includes('connectionChangedOnLeave')) {
     return e;
   });
 }
+if (sources.Lifecycle.includes('only its result can settle')) {
+  test('reconnect wait deadline permits explicit leave retry without replacing the Native Room', async () => {
+    const e = environment();
+    await e.join();
+    const task = e.life.lifecycle.task;
+    const scope = plain(e.native.scope);
+    task.object.phase = 'reconnecting';
+    e.life.lifecycle.phase(task, 'reconnecting');
+    const logs = [];
+    e.nativeCallbacks.setOnLogger(event => logs.push(plain(event)));
+    const failed = assert.rejects(e.controller.disconnect(), /LeaveTimeout/);
+    for (let i=0; i<30; i++) await Promise.resolve();
+    e.timeoutLeave();
+    await failed;
+    for (let i=0; i<30; i++) await Promise.resolve();
+    assert.equal(e.closeCount, 0);
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.state, 'active');
+    assert.deepEqual(plain(e.native.scope), scope);
+    assert(logs.some(event => event.funName === 'leaveRoomFailed' && event.code === 'LeaveRetryable'));
+    task.object.phase = 'connected';
+    e.life.lifecycle.phase(task, 'connected');
+    assert.equal(e.closeCount, 0);
+    await e.controller.disconnect();
+    assert.equal(e.closeCount, 1);
+    assert.equal(e.native.state, 'idle');
+    return e;
+  });
+  test('Native deadline keeps an unresolved Bridge leave closing until the late SDK rejection', async () => {
+    const e = environment({ holdClose: true, retryableClose: true });
+    await e.join();
+    const task = e.life.lifecycle.task;
+    const logs = [];
+    e.nativeCallbacks.setOnLogger(event => logs.push(plain(event)));
+    const timedOut = assert.rejects(e.controller.disconnect(), /LeaveTimeout/);
+    for (let i = 0; !e.closeReplies.length && i < 30; i++) await Promise.resolve();
+    e.timeoutLeave();
+    await timedOut;
+    assert.equal(e.native.state, 'closing');
+    assert.equal(e.life.lifecycle.state, 'closing');
+    assert(logs.some(event => event.funName === 'leaveRoomFailed' && event.code === 'LeaveTimeout'));
+    await assert.rejects(e.controller.disconnect(), /LeaveTimeout/);
+    assert.equal(e.closeCount, 1);
+    e.closeReplies[0]();
+    for (let i=0; i<30; i++) await Promise.resolve();
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.state, 'active');
+    assert.equal(e.life.lifecycle.task, task);
+    const retry = e.controller.disconnect();
+    for (let i = 0; e.closeReplies.length < 2 && i < 30; i++) await Promise.resolve();
+    e.closeReplies[1]();
+    await retry;
+    assert.equal(e.closeCount, 2);
+    assert.equal(e.native.state, 'idle');
+    return e;
+  });
+  test('a late SDK leave success settles both owners without a second Native completion', async () => {
+    const e = environment({ holdClose: true });
+    await e.join();
+    let completions = 0;
+    e.native.leaveRoom(() => { completions++; });
+    for (let i = 0; !e.closeReplies.length && i < 30; i++) await Promise.resolve();
+    e.timeoutLeave();
+    assert.equal(completions, 1);
+    assert.equal(e.native.state, 'closing');
+    assert.equal(e.life.lifecycle.state, 'closing');
+    e.closeReplies[0]();
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+    assert.equal(e.native.state, 'idle');
+    assert.equal(e.life.lifecycle.state, 'idle');
+    assert.equal(completions, 1);
+    assert.equal(e.closeCount, 1);
+    return e;
+  });
+}
 test('Appliance error callbacks cross the scoped Native wire during leave', async () => {
   const e = environment({ holdClose: true });
   await e.join();

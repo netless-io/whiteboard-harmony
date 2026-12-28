@@ -612,6 +612,7 @@ export class DsBridge {
     if (this.closeResult !== undefined) { handler(this.closeResult); return; }
     if (this.closeCallbacks) { this.closeCallbacks.push(handler); return; }
     if (this.state === 'idle') { handler('{}' as ESObject); return; }
+    const wasActive = this.state === 'active';
     this.state = 'closing'; this.closeCallbacks = [handler];
     // A reused WebView must not retain recoveries from the Room being closed.
     this.cancelSlideSyncRecoveries('SLIDE_SYNC_RECOVERY_CANCELLED');
@@ -620,9 +621,20 @@ export class DsBridge {
     if (pending) this.cancelPreparation();
     const generation: number = this.scope.generation;
     const attempt = this.closeCallbacks;
-    this.leaveDeadline = setTimeout(() => this.finishLeave(generation, attempt, this.error('LeaveTimeout')), 20000);
+    this.leaveDeadline = setTimeout(() => {
+      if (wasActive) this.reportPendingLeaveTimeout(generation, attempt);
+      else this.finishLeave(generation, attempt, this.error('LeaveTimeout'));
+    }, 20000);
     try { this.send('sdk.leaveRoom', [], (value: object) => this.finishLeave(generation, attempt, value)); }
     catch (error) { this.finishLeave(generation, attempt, this.error('LeaveFailed')); }
+  }
+  private reportPendingLeaveTimeout(generation: number, attempt: Callback<object>[]): void {
+    if (generation !== this.scope.generation || this.closeCallbacks !== attempt) return;
+    this.leaveDeadline = undefined;
+    const failure = this.error('LeaveTimeout', 'LeavePending');
+    this.closeResult = failure;
+    // Keep the transport's original reply handler and notify Native callers once.
+    attempt.splice(0).forEach((callback: Callback<object>) => callback(failure));
   }
   private continueAfterFailedLeave(generation: number, result: object): void {
     if (generation !== this.scope.generation) return;
