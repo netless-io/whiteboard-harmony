@@ -170,6 +170,11 @@ export class WhiteboardController {
         bridge.initializeRoom(sdk, buildRoomOptions(room), (value: object) => {
           if (settled) return;
           if (this.whiteboard !== bridge || this.attachEpoch !== epoch) { finish(new Error('HostInvalid')); return; }
+          const leaveError = typeof value === 'string' ? SDKError.promiseError(value) : null;
+          if (leaveError && (leaveError.code === 'LeavePending' || leaveError.code === 'LeaveRetryable')) {
+            finish(leaveError);
+            return;
+          }
           const result = this.parseJsonResult<JoinRoomReadyResult>(value as ESObject, (error: Error) => finish(error));
           if (!result) return;
           this.writable = result.isWritable;
@@ -454,7 +459,10 @@ export class WhiteboardController {
       this.owner.leaveRoom((result: object) => {
         if (typeof result === 'string') {
           const error = SDKError.promiseError(result);
-          if (error) { reject(new Error(error.toString())); return; }
+          if (error) {
+            reject(error.code === 'LeavePending' || error.code === 'LeaveRetryable' ? error : new Error(error.toString()));
+            return;
+          }
           resolve(JSON.parse(result) as object);
         } else resolve(result);
       });

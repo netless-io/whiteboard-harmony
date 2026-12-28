@@ -497,8 +497,9 @@ export class DsBridge {
       const localGeneration: number = this.scope.generation;
       this.closeRoom((value: object) => {
         if (!this.currentReplacement(request)) return;
+        if (this.leaveRetainsRoom(value)) { this.finishReplacement(request, value); return; }
         if (this.isError(value)) this.continueAfterFailedLeave(localGeneration, value);
-        const closed: Callback<object> = (result: object) => {
+        const closed = (): void => {
           if (!this.currentReplacement(request)) return;
           request.waiting = false; DsBridge.replacements.delete(key); this.replacement = undefined;
           DsBridge.owners.set(key, this); this.identity = key;
@@ -510,15 +511,23 @@ export class DsBridge {
           const oldGeneration: number = old.scope.generation;
           old.closeRoom((result: object) => {
             if (!this.currentReplacement(request)) return;
+            if (this.leaveRetainsRoom(result)) { this.finishReplacement(request, result); return; }
             if (this.isError(result)) old.continueAfterFailedLeave(oldGeneration, result);
-            closed('{}' as ESObject);
+            closed();
           });
-        } else closed('{}' as ESObject);
+        } else closed();
       });
     });
     return true;
   }
   private isError(value: object): boolean { return typeof value === 'string' && (value as string).includes('"__error"'); }
+  private leaveRetainsRoom(value: object): boolean {
+    if (typeof value !== 'string') return false;
+    try {
+      const code = (JSON.parse(value as string) as LifecycleErrorResult).__error?.code;
+      return code === 'LeavePending' || code === 'LeaveRetryable';
+    } catch (_) { return false; }
+  }
   private currentReplacement(request: Replacement): boolean {
     return request.waiting && this.replacement === request && DsBridge.replacements.get(request.key) === request;
   }

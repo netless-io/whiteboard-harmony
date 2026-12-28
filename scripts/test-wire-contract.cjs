@@ -234,13 +234,33 @@ for(const api of ['leaveRoom','disconnect'])test(`actual JSON ${api} failure sta
  assert.equal(e.received.filter(x=>x.method==='joinRoom').length,2);assert.equal(e.closeCount,1);
  e.life.lifecycle.phase(old,'error');assert.equal(e.life.lifecycle.state,'active');e.native.destroy();return e;
 });
-test('actual JSON replacement after Native leave deadline continues; late JS close cannot poison new Room',async()=>{
- const e=environment({holdClose:true});await e.join();const joining=e.join();
- for(let i=0;i<30;i++)await Promise.resolve();assert.equal(e.closeCount,1);e.timeoutLeave();await joining;
- assert.equal(e.roomLogs.length,1);assert.equal(e.life.lifecycle.state,'active');assert.equal(e.native.state,'active');
- e.closeReplies[0]();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(e.native.state,'active');assert.equal(e.life.lifecycle.state,'active');
- e.native.destroy();return e;
-});
+if (sources.Lifecycle.includes('only its result can settle')) {
+  test('actual JSON refuses a new join after the Native deadline while the old leave is in flight', async () => {
+    const e=environment({holdClose:true,retryableClose:true});
+    await e.join();
+    const task=e.life.lifecycle.task;
+    const scope=plain(e.native.scope);
+    let disposed=0;task.disposers.push(()=>disposed++);
+    const leaving=assert.rejects(e.controller.leaveRoom(),/LeaveTimeout/);
+    for(let i=0;!e.closeReplies.length && i<30;i++)await Promise.resolve();
+    e.timeoutLeave();await leaving;
+    await assert.rejects(e.join(),/LeavePending/);
+    assert.equal(e.received.filter(entry=>entry.method==='joinRoom').length,1);
+    assert(!e.wire.some(entry=>entry.call?.method==='sdk.continueAfterLeaveFailure'));
+    assert.equal(e.closeCount,1);assert.equal(disposed,0);
+    assert.deepEqual(plain(e.native.scope),scope);assert.strictEqual(e.life.lifecycle.task,task);
+    e.closeReplies[0]();for(let i=0;i<30;i++)await Promise.resolve();
+    assert.equal(e.native.state,'active');assert.equal(e.life.lifecycle.state,'active');
+    assert.equal(disposed,0);assert.deepEqual(plain(e.native.scope),scope);
+
+    const retry=e.join();
+    for(let i=0;e.closeReplies.length<2 && i<30;i++)await Promise.resolve();
+    assert.equal(e.received.filter(entry=>entry.method==='joinRoom').length,1);
+    e.closeReplies[1]();await retry;
+    assert.equal(disposed,1);assert.equal(e.received.filter(entry=>entry.method==='joinRoom').length,2);
+    e.native.destroy();return e;
+  });
+}
 if (sources.Lifecycle.includes('function leaveFailure')) {
   test('retryable Room leave crosses the Bridge and allows retry from the same Native owner', async () => {
     const e = environment({ retryableClose: true });
@@ -962,19 +982,25 @@ test('Slide recovery ends on room leave without waiting for JS and ignores late 
   e.native.destroy(); return e;
 });
 
-test('Slide recovery is retired before close timeout replacement and new room recovery works', async () => {
+test('Slide recovery closes locally while a timed-out leave retains the old Room', async () => {
   const e = environment({ holdClose: true }); await e.join();
   const old = installPendingSlideRecovery(e);
   const pending = e.controller.recoverSlideSync('app', 'slide');
   const cancelled = assert.rejects(pending, error => error.code === 'SLIDE_SYNC_RECOVERY_CANCELLED');
   await flushRecovery();
   const joining = e.join({ uid: 'replacement-reader' });
+  const failed = sources.Lifecycle.includes('only its result can settle') ? assert.rejects(joining, /LeavePending/) : undefined;
   await flushRecovery();
   assert.equal(e.closeCount, 1);
   await cancelled;
-  e.timeoutLeave(); await joining;
+  e.timeoutLeave();
+  if (failed) {
+    await failed;
+    assert.equal(e.received.filter(entry => entry.method === 'joinRoom').length, 1);
+  } else await joining;
   old.finish(); e.closeReplies[0](); await flushRecovery();
   assert.equal(e.native.slideSyncRecoveries.size, 0);
+  if (failed) await e.join({ uid: 'replacement-reader' });
   const current = installPendingSlideRecovery(e, 'replacement-app', 'replacement-slide');
   const retry = e.controller.recoverSlideSync('replacement-app', 'replacement-slide');
   await flushRecovery(); current.finish(); await retry;
