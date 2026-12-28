@@ -34,7 +34,7 @@ function declaration(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   return ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(ast);
 }
-function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false } = {}) {
+function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false, retryableClose = false } = {}) {
   const wire = [], received = [], callbacks = [], timers = new Set(), roomLogs = [], closeReplies = [];
   const context = vm.createContext({ console, JSON, Promise, Date, Math, Error, Map, setTimeout(fn, delay) {
     if (!delay) { queueMicrotask(fn); return 0; }
@@ -117,7 +117,13 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
     joinRoom(options, cb) {
       received.push({ method: 'joinRoom', args: plain([options]) });
       const task = life.lifecycle.begin('room', life.currentScope(), cb);
-      task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => { closeCount++; if (holdClose) await new Promise(resolve=>closeReplies.push(resolve)); if (closeError) throw new Error(closeError); task.object.phase = 'disconnected'; } };
+      task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => {
+        closeCount++;
+        if (holdClose) await new Promise(resolve=>closeReplies.push(resolve));
+        if (retryableClose && closeCount === 1) throw new Error('queue drain timeout');
+        task.object.phase = 'disconnected';
+        if (closeError) throw new Error(closeError);
+      } };
       const complete = () => { task.settle(); life.lifecycle.activate(task, holdJoin ? JSON.stringify({ isWritable: true, observerId: 1, state: {} }) : '{}'); };
       if (holdJoin) joinReplies.push(complete); else complete();
       life.inScope(task.scope, () => scoped.registerAsyn('room', Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp', 'getIllusionQueueLength'].map(name => [name, handler(sources.Room, name)]))));
@@ -227,6 +233,24 @@ test('actual JSON replacement after Native leave deadline continues; late JS clo
  e.closeReplies[0]();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(e.native.state,'active');assert.equal(e.life.lifecycle.state,'active');
  e.native.destroy();return e;
 });
+if (sources.Lifecycle.includes('function leaveFailure')) {
+  test('retryable Room leave crosses the Bridge and allows retry from the same Native owner', async () => {
+    const e = environment({ retryableClose: true });
+    await e.join();
+    const scope = plain(e.native.scope);
+    const task = e.life.lifecycle.task;
+    await assert.rejects(e.controller.disconnect(), /queue drain timeout/);
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.state, 'active');
+    assert.deepEqual(plain(e.native.scope), scope);
+    assert.equal(e.life.lifecycle.task, task);
+    await e.controller.disconnect();
+    assert.equal(e.closeCount, 2);
+    assert.equal(e.native.state, 'idle');
+    assert.equal(e.life.lifecycle.state, 'idle');
+    return e;
+  });
+}
 test('initialization callback preserves real JSON, source clocks and App identity and rejects stale scopes', async () => {
   const e = environment(); await e.join();
   e.nativeCallbacks.setOnRoomInitializationProgress(value => e.callbacks.push(['initialization', plain(value)]));

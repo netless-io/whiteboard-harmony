@@ -618,9 +618,10 @@ export class DsBridge {
     const pending = this.pending; this.pending = undefined; pending?.(this.error('Cancelled'));
     if (pending) this.cancelPreparation();
     const generation: number = this.scope.generation;
-    this.leaveDeadline = setTimeout(() => this.finishLeave(generation, this.error('LeaveTimeout')), 20000);
-    try { this.send('sdk.leaveRoom', [], (value: object) => this.finishLeave(generation, value)); }
-    catch (error) { this.finishLeave(generation, this.error('LeaveFailed')); }
+    const attempt = this.closeCallbacks;
+    this.leaveDeadline = setTimeout(() => this.finishLeave(generation, attempt, this.error('LeaveTimeout')), 20000);
+    try { this.send('sdk.leaveRoom', [], (value: object) => this.finishLeave(generation, attempt, value)); }
+    catch (error) { this.finishLeave(generation, attempt, this.error('LeaveFailed')); }
   }
   private continueAfterFailedLeave(generation: number, result: object): void {
     if (generation !== this.scope.generation) return;
@@ -637,12 +638,18 @@ export class DsBridge {
     this.closeResult = undefined;
     this.state = this.invalid ? 'blocked' : 'idle';
   }
-  private finishLeave(generation: number, value: object): void {
-    if (generation !== this.scope.generation || this.closeResult !== undefined) return;
+  private finishLeave(generation: number, attempt: Callback<object>[], value: object): void {
+    if (generation !== this.scope.generation || this.closeCallbacks !== attempt) return;
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
     this.leaveDeadline = undefined;
-    this.closeResult = value;
-    this.state = typeof value === 'string' && (value as string).includes('"__error"') ? 'blocked' : 'idle';
+    let retryable = false;
+    const failure = typeof value === 'string' && (value as string).includes('"__error"');
+    if (failure) {
+      try { retryable = (JSON.parse(value as string) as LifecycleErrorResult).__error.code === 'LeaveRetryable'; }
+      catch (_) {}
+    }
+    this.closeResult = retryable ? undefined : value;
+    this.state = retryable ? 'active' : failure ? 'blocked' : 'idle';
     if (this.state === 'idle' && this.identity && DsBridge.owners.get(this.identity) === this) DsBridge.owners.delete(this.identity);
     const callbacks = this.closeCallbacks; this.closeCallbacks = undefined;
     callbacks?.forEach((callback: Callback<object>) => callback(value));

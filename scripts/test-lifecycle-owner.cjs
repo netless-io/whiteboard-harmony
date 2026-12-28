@@ -25,6 +25,17 @@ function environment(logError=()=>{}){
 }
 const params=()=>({uuid:'room',roomToken:'mock',uid:'uid',timeout:100,windowParams:{fullscreen:false}});
 const tests=[];const test=(name,fn)=>tests.push({name,fn});
+test('retryable leave keeps the active owner and ignores duplicate replies from the previous attempt',async()=>{
+ const e=environment(),b=e.host();b.initializeRoom({appIdentifier:'app'},params(),()=>{});await e.advance(0);
+ const generation=b.scope.generation;
+ b.leaveError='{"__error":{"code":"LeaveRetryable","message":"queue timed out"}}';
+ let failures=0;b.leaveRoom(value=>{assert.equal(JSON.parse(value).__error.code,'LeaveRetryable');failures++;});
+ await e.advance(0);assert.equal(failures,1);assert.equal(b.state,'active');assert.equal(b.scope.generation,generation);
+ const oldReply=b.completeLeave;b.holdLeave=true;let successes=0;
+ b.leaveRoom(value=>{assert.equal(value,'{}');successes++;});await e.advance(0);
+ oldReply('{}');assert.equal(successes,0);
+ b.completeLeave('{}');assert.equal(successes,1);assert.equal(b.leaves,2);assert.equal(b.state,'idle');b.destroy();
+});
 test('active and idle page changes recover on explicit join, with old replies fenced',async()=>{
  for(const idle of [false,true]){
   const e=environment(),b=e.host();let loads=0;b.setDocumentRecovery(()=>loads++);
