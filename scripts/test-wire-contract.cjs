@@ -323,6 +323,7 @@ if (sources.Lifecycle.includes('only its result can settle')) {
     assert.equal(e.native.state, 'active');
     assert.equal(e.life.lifecycle.state, 'active');
     assert.equal(e.life.lifecycle.task, task);
+    assert(logs.some(event => event.funName === 'leaveRoomFailed' && event.code === 'LeaveRetryable'));
     const retry = e.controller.disconnect();
     for (let i = 0; e.closeReplies.length < 2 && i < 30; i++) await Promise.resolve();
     e.closeReplies[1]();
