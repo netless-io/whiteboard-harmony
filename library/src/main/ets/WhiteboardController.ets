@@ -45,9 +45,18 @@ class ResolvedWindowAppAttributes {
   originSize?: object
 }
 
+interface RoomOwner {
+  bridge: DsBridge;
+}
+
 export class WhiteboardController {
-  private whiteboard?: DsBridge
-  private owner?: DsBridge
+  private attachment?: DsBridge;
+  private detachedAttachment?: DsBridge;
+  private owner?: RoomOwner;
+  // A new attachment can prepare a Room while the previous host still owns it.
+  private get whiteboard(): DsBridge | undefined {
+    return this.attachment ? this.owner?.bridge ?? this.attachment : undefined;
+  }
   private writable = false
   private sdkOptions?: SdkOptions
   private roomReady?: (writable: boolean) => void
@@ -70,14 +79,14 @@ export class WhiteboardController {
   private attached(timeoutMs: number, registerCancel?: (cancel: (reason: Error) => void) => void): Promise<DsBridge> {
     return new Promise<DsBridge>((resolve, reject) => {
       if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) { reject(new Error('InvalidPreparationOptions')); return; }
-      if (this.whiteboard) { resolve(this.whiteboard); return; }
+      if (this.attachment) { resolve(this.attachment); return; }
       let waiting: boolean = true;
       let timer: number = -1;
       const ready = (): void => {
         if (!waiting) return;
         waiting = false;
         if (timer !== -1) clearTimeout(timer);
-        if (this.whiteboard) resolve(this.whiteboard); else reject(new Error('HostInvalid'));
+        if (this.attachment) resolve(this.attachment); else reject(new Error('HostInvalid'));
       };
       const cancel = (reason: Error): void => {
         if (!waiting) return;
@@ -125,7 +134,7 @@ export class WhiteboardController {
       this.attached(timeoutMs).then((bridge: DsBridge) => {
         if (settled) return;
         const sdk: SdkOptions | undefined = this.sdkOptions;
-        if (!sdk || this.whiteboard !== bridge) { finish(new Error('HostInvalid')); return; }
+        if (!sdk || this.attachment !== bridge) { finish(new Error('HostInvalid')); return; }
         const remaining: number = timeoutMs - (new Date().getTime() - started);
         if (remaining <= 0) { finish(new Error('PrepareTimeout')); return; }
         bridge.prepare(sdk, remaining, (value: object) => {
@@ -141,9 +150,9 @@ export class WhiteboardController {
   cancelPreparation(): void {
     const cancels = this.preparationCancels; this.preparationCancels = [];
     cancels.forEach((cancel: (reason: Error) => void) => cancel(new Error('Cancelled')));
-    this.whiteboard?.cancelPreparation();
+    this.attachment?.cancelPreparation();
   }
-  getPreparationInfo(): PreparationInfo | undefined { return this.whiteboard?.preparationInfo(); }
+  getPreparationInfo(): PreparationInfo | undefined { return this.attachment?.preparationInfo(); }
 
   async joinRoom(options: WhiteboardRoomOptions): Promise<object> {
     const initializationStartMs: number = Date.now();
@@ -151,10 +160,10 @@ export class WhiteboardController {
     return new Promise<object>((resolve, reject) => {
       let settled: boolean = false;
       let cancelAttach: ((reason: Error) => void) | undefined;
-      const finish = (error?: Error, result?: object): void => {
+      const finish = (error?: Error | SDKError, result?: object): void => {
         if (settled) return;
         settled = true;
-        cancelAttach?.(error ?? new Error('Cancelled'));
+        cancelAttach?.(new Error('Cancelled'));
         this.joinCancels = this.joinCancels.filter((item: (reason: Error) => void) => item !== cancel);
         if (error) reject(error); else resolve(result!);
       };
@@ -164,12 +173,12 @@ export class WhiteboardController {
       this.attached(room.timeout ?? 45000, (cancelWait: (reason: Error) => void) => { cancelAttach = cancelWait; }).then((bridge: DsBridge) => {
         if (settled) return;
         const sdk: SdkOptions | undefined = this.sdkOptions;
-        if (!sdk || this.whiteboard !== bridge) { finish(new Error('HostInvalid')); return; }
+        if (!sdk || this.attachment !== bridge) { finish(new Error('HostInvalid')); return; }
         const epoch: number = this.attachEpoch;
         const roomReady: ((writable: boolean) => void) | undefined = this.roomReady;
         bridge.initializeRoom(sdk, buildRoomOptions(room), (value: object) => {
           if (settled) return;
-          if (this.whiteboard !== bridge || this.attachEpoch !== epoch) { finish(new Error('HostInvalid')); return; }
+          if (this.attachment !== bridge || this.attachEpoch !== epoch) { finish(new Error('HostInvalid')); return; }
           const leaveError = typeof value === 'string' ? SDKError.promiseError(value) : null;
           if (leaveError && (leaveError.code === 'LeavePending' || leaveError.code === 'LeaveRetryable')) {
             finish(leaveError);
@@ -180,7 +189,11 @@ export class WhiteboardController {
           this.writable = result.isWritable;
           finish(undefined, result);
           roomReady?.(result.isWritable);
-        }, initializationStartMs);
+        }, initializationStartMs, this.owner?.bridge, () => {
+          if (!settled && this.attachment === bridge && this.attachEpoch === epoch) {
+            this.owner = { bridge };
+          }
+        });
       }).catch((error: Error) => finish(error));
     });
   }
@@ -196,26 +209,27 @@ export class WhiteboardController {
 
   attachWhiteboard = (whiteboard: DsBridge): boolean => {
     // The old component remains owned by the replacement coordinator until its Room has left.
-    if (this.whiteboard !== whiteboard) {
+    if (this.attachment !== whiteboard) {
       this.attachEpoch++;
-      if (this.whiteboard) {
+      if (this.attachment) {
         this.cancelPendingJoins();
-        this.whiteboard.cancelPendingJoins();
+        this.attachment.cancelPendingJoins();
       }
     }
-    this.owner = whiteboard;
-    this.whiteboard = whiteboard;
+    this.detachedAttachment = undefined;
+    this.attachment = whiteboard;
     const waiters = this.attachWaiters; this.attachWaiters = []; waiters.forEach((ready: () => void) => ready());
     return true;
   }
   detachWhiteboard = (whiteboard: DsBridge) => {
-    if (this.whiteboard === whiteboard) {
+    if (this.attachment === whiteboard) {
       this.attachEpoch++;
       this.cancelPendingJoins();
       whiteboard.cancelPendingJoins();
       this.cancelPreparation();
       this.slideListenerBinder = undefined;
-      this.whiteboard = undefined
+      this.detachedAttachment = whiteboard;
+      this.attachment = undefined;
     }
   }
 
@@ -454,17 +468,21 @@ export class WhiteboardController {
   /** Wait for this actual host's pending/active Room cleanup; detach does not release ownership. */
   leaveRoom = (): Promise<object> => {
     this.cancelPendingJoins(new Error('Cancelled'));
+    const owner = this.owner;
+    const bridge = owner?.bridge ?? this.attachment ?? this.detachedAttachment;
+    if (this.attachment && this.attachment !== bridge) this.attachment.cancelPendingJoins();
     return new Promise<object>((resolve, reject) => {
-      if (!this.owner) { reject(new Error('Whiteboard is not attached')); return; }
-      this.owner.leaveRoom((result: object) => {
+      if (!bridge) { reject(new Error('Whiteboard is not attached')); return; }
+      bridge.leaveRoom((result: object) => {
         if (typeof result === 'string') {
           const error = SDKError.promiseError(result);
           if (error) {
             reject(error.code === 'LeavePending' || error.code === 'LeaveRetryable' ? error : new Error(error.toString()));
             return;
           }
-          resolve(JSON.parse(result) as object);
-        } else resolve(result);
+        }
+        if (this.owner === owner) this.owner = undefined;
+        resolve(typeof result === 'string' ? JSON.parse(result) as object : result);
       });
     });
   }
@@ -858,10 +876,10 @@ export class WhiteboardController {
     if (!bridge.preparationInfo().ready) {
       await this.prepareCompletion();
     }
-    if (this.whiteboard !== bridge) throw new Error('HostInvalid');
+    if (this.attachment !== bridge) throw new Error('HostInvalid');
     return new Promise<void>((resolve, reject) => {
       bridge.registerApp(request, (result: object) => {
-        if (this.whiteboard !== bridge) {
+        if (this.attachment !== bridge) {
           reject(new Error('HostInvalid'));
           return;
         }

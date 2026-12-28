@@ -261,6 +261,56 @@ if (sources.Lifecycle.includes('only its result can settle')) {
     e.native.destroy();return e;
   });
 }
+if (sources.Lifecycle.includes('only its result can settle')) {
+  for (const sameRoom of [true, false]) {
+    test(`controller keeps the old Room during a ${sameRoom ? 'same-room' : 'different-room'} WebView replacement`, async () => {
+      const old = environment({ holdClose: true, retryableClose: true });
+      const next = environment();
+      const previousOptions = { appIdentifier: 'synthetic-app', roomUuid: 'synthetic-room',
+        roomToken: 'synthetic-token', uid: randomUUID(), region: 'cn-hz' };
+      const controller = old.controller;
+      controller.configureSdk({ appIdentifier: previousOptions.appIdentifier }, () => {});
+      await controller.joinRoom(previousOptions);
+      // WebViews have separate JS transports but share the Native owner registry.
+      next.native.constructor.owners = old.native.constructor.owners;
+      next.native.constructor.replacements = old.native.constructor.replacements;
+      controller.attachWhiteboard(next.native);
+      const nextOptions = {
+        ...previousOptions,
+        roomUuid: sameRoom ? previousOptions.roomUuid : 'another-room',
+      };
+      const rejected = assert.rejects(controller.joinRoom(nextOptions), { code: 'LeavePending' });
+      for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+      assert.equal(old.closeCount, 1);
+      old.timeoutLeave();
+      await rejected;
+      assert.equal(old.native.state, 'closing');
+      assert.equal(next.native.state, 'idle');
+      await assert.rejects(controller.disconnect(), { code: 'LeavePending' });
+      assert.equal(old.closeCount, 1);
+      assert.equal(next.closeCount, 0);
+
+      old.closeReplies[0]();
+      for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+      assert.equal(old.native.state, 'active');
+      const retry = controller.joinRoom(nextOptions);
+      for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+      assert.equal(old.closeCount, 2);
+      assert.equal(next.native.state, 'idle');
+      old.closeReplies[1]();
+      await retry;
+      assert.equal(old.native.state, 'idle');
+      assert.equal(next.native.state, 'active');
+      await controller.disconnect();
+      assert.equal(old.closeCount, 2);
+      assert.equal(next.closeCount, 1);
+      assert.equal(next.native.state, 'idle');
+      next.native.destroy();
+      old.native.destroy();
+      return old;
+    });
+  }
+}
 if (sources.Lifecycle.includes('function leaveFailure')) {
   test('retryable Room leave crosses the Bridge and allows retry from the same Native owner', async () => {
     const e = environment({ retryableClose: true });

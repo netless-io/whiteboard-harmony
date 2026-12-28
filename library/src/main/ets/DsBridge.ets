@@ -475,7 +475,8 @@ export class DsBridge {
   }
 
   /** Explicit initialization replaces the previous Room, including a detached component with the same identity. */
-  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now()): boolean {
+  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now(),
+    previousOwner?: DsBridge, onAdmitted?: () => void): boolean {
     this.recoverNavigation();
     this.logPreload('native_join_entry');
     const sdkSnapshot: SdkOptions = JSON.parse(JSON.stringify(sdkOptions)) as SdkOptions;
@@ -484,6 +485,7 @@ export class DsBridge {
     this.addNativeTags(parameters as NativeJoinRoomOptions, initializationStartMs);
     const key: string = JSON.stringify([sdkSnapshot.appIdentifier, parameters.uuid, parameters.uid]);
     const admission: number = this.admissionEpoch;
+    const previousGeneration = previousOwner?.scope.generation;
     Promise.resolve(true).then(() => {
       if (this.invalid || admission !== this.admissionEpoch) {
         ready(this.error(this.invalid ? 'HostInvalid' : 'Cancelled')); return;
@@ -494,31 +496,34 @@ export class DsBridge {
       DsBridge.replacements.set(key, request); this.replacement = request;
       if (previous) previous.host.cancelReplacement(previous);
       if (local && local !== previous) this.cancelReplacement(local);
-      const localGeneration: number = this.scope.generation;
-      this.closeRoom((value: object) => {
-        if (!this.currentReplacement(request)) return;
-        if (this.leaveRetainsRoom(value)) { this.finishReplacement(request, value); return; }
-        if (this.isError(value)) this.continueAfterFailedLeave(localGeneration, value);
-        const closed = (): void => {
-          if (!this.currentReplacement(request)) return;
-          request.waiting = false; DsBridge.replacements.delete(key); this.replacement = undefined;
-          DsBridge.owners.set(key, this); this.identity = key;
-          this.beginRoom(sdkSnapshot, parameters, ready);
-        };
-        // The target owner may have switched identity while this host was closing.
-        const old: DsBridge | undefined = DsBridge.owners.get(key);
-        if (old && old !== this) {
-          const oldGeneration: number = old.scope.generation;
-          old.closeRoom((result: object) => {
-            if (!this.currentReplacement(request)) return;
-            if (this.leaveRetainsRoom(result)) { this.finishReplacement(request, result); return; }
-            if (this.isError(result)) old.continueAfterFailedLeave(oldGeneration, result);
-            closed();
-          });
-        } else closed();
+      const begin = (): void => {
+        request.waiting = false; DsBridge.replacements.delete(key); this.replacement = undefined;
+        DsBridge.owners.set(key, this); this.identity = key;
+        onAdmitted?.();
+        this.beginRoom(sdkSnapshot, parameters, ready);
+      };
+      const closeMatchingOwner = (): void => {
+        // Resolve the identity again after closing the Controller's previous host.
+        const old = DsBridge.owners.get(key);
+        if (old && old !== this) this.closeRoomForReplacement(old, request, begin);
+        else begin();
+      };
+      this.closeRoomForReplacement(this, request, () => {
+        if (previousOwner && previousOwner !== this && previousOwner.scope.generation === previousGeneration) {
+          this.closeRoomForReplacement(previousOwner, request, closeMatchingOwner);
+        } else closeMatchingOwner();
       });
     });
     return true;
+  }
+  private closeRoomForReplacement(owner: DsBridge, request: Replacement, ready: () => void): void {
+    const generation: number = owner.scope.generation;
+    owner.closeRoom((result: object) => {
+      if (!this.currentReplacement(request)) return;
+      if (this.leaveRetainsRoom(result)) { this.finishReplacement(request, result); return; }
+      if (this.isError(result)) owner.continueAfterFailedLeave(generation, result);
+      if (this.currentReplacement(request)) ready();
+    });
   }
   private isError(value: object): boolean { return typeof value === 'string' && (value as string).includes('"__error"'); }
   private leaveRetainsRoom(value: object): boolean {
