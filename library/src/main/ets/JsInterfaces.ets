@@ -14,6 +14,8 @@ import {
   IllusionQueuePressureEvent,
   ActionQueueErrorEvent,
   ActionFrameResultEvent,
+  NoteDrainErrorEvent,
+  ViewStorageDeleteErrorEvent,
   ApplianceInitLoadingChangeEvent,
   BackgroundImageLoadEvent,
   WhiteboardCallbacks,
@@ -366,6 +368,25 @@ export class RoomJsInterface {
       reason: typeof event.reason === "string" ? event.reason : undefined,
       networkState: typeof event.networkState === "string" ? event.networkState : undefined,
       restored: typeof event.restored === "boolean" ? event.restored : undefined
+    });
+  };
+
+  fireNoteDrainError = (input: string): void => {
+    const event = parseJsonOrNull<NoteDrainErrorEvent>(input);
+    if (!event || (event.reason !== 'set-readonly' && event.reason !== 'disconnect') ||
+      (event.kind !== 'timeout' && event.kind !== 'failure') ||
+      (event.stage !== 'appliance' && event.stage !== 'sdk') ||
+      !Array.isArray(event.failureReasons) || !event.failureReasons.every(reason => typeof reason === 'string')) return;
+    this.callbacks?.onNoteDrainError?.(event);
+  };
+
+  fireViewStorageDeleteError = (input: string): void => {
+    const event = parseJsonOrNull<ViewStorageDeleteErrorEvent>(input);
+    if (!event || typeof event.viewId !== 'string' || typeof event.reason !== 'string' ||
+      (event.stage !== 'collector' && event.stage !== 'sdk')) return;
+    this.callbacks?.onViewStorageDeleteError?.({
+      viewId: event.viewId, stage: event.stage, reason: event.reason,
+      delivery: event.delivery === 'not-sent' || event.delivery === 'unknown' ? event.delivery : undefined,
     });
   };
 

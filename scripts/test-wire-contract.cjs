@@ -34,7 +34,7 @@ function declaration(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   return ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(ast);
 }
-function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false, retryableClose = false } = {}) {
+function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false, retryableClose = false, reconnectOnClose = false } = {}) {
   const wire = [], received = [], callbacks = [], timers = new Set(), roomLogs = [], closeReplies = [];
   const context = vm.createContext({ console, JSON, Promise, Date, Math, Error, Map, setTimeout(fn, delay) {
     if (!delay) { queueMicrotask(fn); return 0; }
@@ -120,7 +120,13 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
       task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => {
         closeCount++;
         if (holdClose) await new Promise(resolve=>closeReplies.push(resolve));
-        if (retryableClose && closeCount === 1) throw new Error('queue drain timeout');
+        if (retryableClose && closeCount === 1) {
+          if (reconnectOnClose) {
+            task.object.phase = 'reconnecting';
+            life.lifecycle.phase(task, 'reconnecting');
+          }
+          throw new Error('queue drain timeout');
+        }
         task.object.phase = 'disconnected';
         if (closeError) throw new Error(closeError);
       } };
@@ -138,6 +144,8 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
     .setOnIllusionQueuePressure(event => callbacks.push(['pressure', plain(event)]))
     .setOnActionQueueError(event => callbacks.push(['queue-error', plain(event)]))
     .setOnActionFrameResult(event => callbacks.push(['queue-frame', plain(event)]))
+    .setOnNoteDrainError(event => callbacks.push(['note-drain-error', plain(event)]))
+    .setOnViewStorageDeleteError(event => callbacks.push(['view-delete-error', plain(event)]))
     .setOnSlidePageStateChanged((...args) => callbacks.push(['slide', ...args]))
     .setOnUnifiedPageStateChange(value => callbacks.push(['unified', plain(value)]));
   const sdkInterface = new SdkJsInterface(nativeCallbacks);
@@ -251,6 +259,40 @@ if (sources.Lifecycle.includes('function leaveFailure')) {
     return e;
   });
 }
+if (sources.Lifecycle.includes('connectionChangedOnLeave')) {
+  test('a rejection during reconnect permits leave retry through the same Native and Bridge owner', async () => {
+    const e = environment({ retryableClose: true, reconnectOnClose: true });
+    await e.join();
+    const task = e.life.lifecycle.task;
+    await assert.rejects(e.controller.disconnect(), /queue drain timeout/);
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.task, task);
+    task.object.phase = 'connected';
+    e.life.lifecycle.phase(task, 'connected');
+    await e.controller.disconnect();
+    assert.equal(e.closeCount, 2);
+    assert.equal(e.native.state, 'idle');
+    return e;
+  });
+}
+test('Appliance error callbacks cross the scoped Native wire during leave', async () => {
+  const e = environment({ holdClose: true });
+  await e.join();
+  const scope = plain(e.native.scope), closing = e.controller.disconnect();
+  for (let i = 0; i < 30 && !e.closeReplies.length; i++) await Promise.resolve();
+  const drain = {reason: 'disconnect', kind: 'timeout', stage: 'sdk', failureReasons: ['drain timed out']};
+  const deletion = {viewId: 'app-1', stage: 'sdk', reason: 'not-connected', delivery: 'not-sent'};
+  e.scoped.scopedCall({...scope, generation: 0})('room.fireNoteDrainError', JSON.stringify(drain));
+  e.scoped.scopedCall({...scope, documentId: 'stale'})('room.fireViewStorageDeleteError', JSON.stringify(deletion));
+  const emit = e.scoped.scopedCall(scope);
+  emit('room.fireNoteDrainError', JSON.stringify(drain));
+  emit('room.fireViewStorageDeleteError', JSON.stringify(deletion));
+  e.closeReplies[0]();
+  await closing;
+  emit('room.fireNoteDrainError', JSON.stringify(drain));
+  assert.deepEqual(e.callbacks, [['note-drain-error', drain], ['view-delete-error', deletion]]);
+  return e;
+});
 test('initialization callback preserves real JSON, source clocks and App identity and rejects stale scopes', async () => {
   const e = environment(); await e.join();
   e.nativeCallbacks.setOnRoomInitializationProgress(value => e.callbacks.push(['initialization', plain(value)]));
