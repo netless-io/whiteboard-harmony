@@ -6,6 +6,8 @@ export {
   IllusionQueuePressureEvent,
   ActionQueueErrorEvent,
   ActionFrameResultEvent,
+  NoteDrainErrorEvent,
+  ViewStorageDeleteErrorEvent,
   BackgroundImageLoadEvent,
   BackgroundImageSource,
   WhiteboardCallbacks,

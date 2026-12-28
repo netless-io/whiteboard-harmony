@@ -40,6 +40,20 @@ export interface ActionFrameResultEvent {
   restored?: boolean;
 }
 
+export interface NoteDrainErrorEvent {
+  reason: 'set-readonly' | 'disconnect';
+  kind: 'timeout' | 'failure';
+  stage: 'appliance' | 'sdk';
+  failureReasons: string[];
+}
+
+export interface ViewStorageDeleteErrorEvent {
+  viewId: string;
+  stage: 'collector' | 'sdk';
+  reason: string;
+  delivery?: 'not-sent' | 'unknown';
+}
+
 export type BackgroundImageSource = 'appliance' | 'whiteSdk';
 
 /** One completion of configured optional preparation; not room readiness. */
@@ -105,6 +119,20 @@ export class WhiteboardCallbacks {
 
   setOnActionFrameResult(callback: (event: ActionFrameResultEvent) => void): WhiteboardCallbacks {
     this.onActionFrameResult = callback;
+    return this;
+  }
+
+  onNoteDrainError?: (event: NoteDrainErrorEvent) => void;
+
+  setOnNoteDrainError(callback: (event: NoteDrainErrorEvent) => void): WhiteboardCallbacks {
+    this.onNoteDrainError = callback;
+    return this;
+  }
+
+  onViewStorageDeleteError?: (event: ViewStorageDeleteErrorEvent) => void;
+
+  setOnViewStorageDeleteError(callback: (event: ViewStorageDeleteErrorEvent) => void): WhiteboardCallbacks {
+    this.onViewStorageDeleteError = callback;
     return this;
   }
 

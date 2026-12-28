@@ -326,10 +326,11 @@ export class DsBridge {
       } else if (args.data && nameStr[0] !== '_dsb') {
         const envelope = args.data as ESObject as LifecycleEnvelope;
         if (!this.matches(envelope.scope) || this.invalid) return JSON.stringify(ret);
-        const isRoomQueueEvent: boolean = nameStr[0] === 'room' &&
+        const isScopedRoomEvent: boolean = nameStr[0] === 'room' &&
           (nameStr[1] === 'fireIllusionQueuePressure' || nameStr[1] === 'fireActionQueueError' ||
-            nameStr[1] === 'fireActionFrameResult');
-        if (isRoomQueueEvent && (!envelope.scope || envelope.scope.generation === 0 ||
+            nameStr[1] === 'fireActionFrameResult' || nameStr[1] === 'fireNoteDrainError' ||
+            nameStr[1] === 'fireViewStorageDeleteError');
+        if (isScopedRoomEvent && (!envelope.scope || envelope.scope.generation === 0 ||
           this.state === 'idle')) return JSON.stringify(ret);
         const isJoiningOrActiveEvent: boolean = nameStr[0] === 'sdk' &&
           (nameStr[1] === 'roomInitializationProgress' || nameStr[1] === 'slideRenderStart' || nameStr[1] === 'slideRenderEnd');
@@ -474,7 +475,8 @@ export class DsBridge {
   }
 
   /** Explicit initialization replaces the previous Room, including a detached component with the same identity. */
-  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now()): boolean {
+  initializeRoom(sdkOptions: object, roomOptions: object, ready: Callback<object>, initializationStartMs: number = Date.now(),
+    previousOwner?: DsBridge, onAdmitted?: () => void): boolean {
     this.recoverNavigation();
     this.logPreload('native_join_entry');
     const sdkSnapshot: SdkOptions = JSON.parse(JSON.stringify(sdkOptions)) as SdkOptions;
@@ -483,6 +485,7 @@ export class DsBridge {
     this.addNativeTags(parameters as NativeJoinRoomOptions, initializationStartMs);
     const key: string = JSON.stringify([sdkSnapshot.appIdentifier, parameters.uuid, parameters.uid]);
     const admission: number = this.admissionEpoch;
+    const previousGeneration = previousOwner?.scope.generation;
     Promise.resolve(true).then(() => {
       if (this.invalid || admission !== this.admissionEpoch) {
         ready(this.error(this.invalid ? 'HostInvalid' : 'Cancelled')); return;
@@ -493,31 +496,43 @@ export class DsBridge {
       DsBridge.replacements.set(key, request); this.replacement = request;
       if (previous) previous.host.cancelReplacement(previous);
       if (local && local !== previous) this.cancelReplacement(local);
-      const localGeneration: number = this.scope.generation;
-      this.closeRoom((value: object) => {
-        if (!this.currentReplacement(request)) return;
-        if (this.isError(value)) this.continueAfterFailedLeave(localGeneration, value);
-        const closed: Callback<object> = (result: object) => {
-          if (!this.currentReplacement(request)) return;
-          request.waiting = false; DsBridge.replacements.delete(key); this.replacement = undefined;
-          DsBridge.owners.set(key, this); this.identity = key;
-          this.beginRoom(sdkSnapshot, parameters, ready);
-        };
-        // The target owner may have switched identity while this host was closing.
-        const old: DsBridge | undefined = DsBridge.owners.get(key);
-        if (old && old !== this) {
-          const oldGeneration: number = old.scope.generation;
-          old.closeRoom((result: object) => {
-            if (!this.currentReplacement(request)) return;
-            if (this.isError(result)) old.continueAfterFailedLeave(oldGeneration, result);
-            closed('{}' as ESObject);
-          });
-        } else closed('{}' as ESObject);
+      const begin = (): void => {
+        request.waiting = false; DsBridge.replacements.delete(key); this.replacement = undefined;
+        DsBridge.owners.set(key, this); this.identity = key;
+        onAdmitted?.();
+        this.beginRoom(sdkSnapshot, parameters, ready);
+      };
+      const closeMatchingOwner = (): void => {
+        // Resolve the identity again after closing the Controller's previous host.
+        const old = DsBridge.owners.get(key);
+        if (old && old !== this) this.closeRoomForReplacement(old, request, begin);
+        else begin();
+      };
+      this.closeRoomForReplacement(this, request, () => {
+        if (previousOwner && previousOwner !== this && previousOwner.scope.generation === previousGeneration) {
+          this.closeRoomForReplacement(previousOwner, request, closeMatchingOwner);
+        } else closeMatchingOwner();
       });
     });
     return true;
   }
+  private closeRoomForReplacement(owner: DsBridge, request: Replacement, ready: () => void): void {
+    const generation: number = owner.scope.generation;
+    owner.closeRoom((result: object) => {
+      if (!this.currentReplacement(request)) return;
+      if (this.leaveRetainsRoom(result)) { this.finishReplacement(request, result); return; }
+      if (this.isError(result)) owner.continueAfterFailedLeave(generation, result);
+      if (this.currentReplacement(request)) ready();
+    });
+  }
   private isError(value: object): boolean { return typeof value === 'string' && (value as string).includes('"__error"'); }
+  private leaveRetainsRoom(value: object): boolean {
+    if (typeof value !== 'string') return false;
+    try {
+      const code = (JSON.parse(value as string) as LifecycleErrorResult).__error?.code;
+      return code === 'LeavePending' || code === 'LeaveRetryable';
+    } catch (_) { return false; }
+  }
   private currentReplacement(request: Replacement): boolean {
     return request.waiting && this.replacement === request && DsBridge.replacements.get(request.key) === request;
   }
@@ -611,6 +626,7 @@ export class DsBridge {
     if (this.closeResult !== undefined) { handler(this.closeResult); return; }
     if (this.closeCallbacks) { this.closeCallbacks.push(handler); return; }
     if (this.state === 'idle') { handler('{}' as ESObject); return; }
+    const wasActive = this.state === 'active';
     this.state = 'closing'; this.closeCallbacks = [handler];
     // A reused WebView must not retain recoveries from the Room being closed.
     this.cancelSlideSyncRecoveries('SLIDE_SYNC_RECOVERY_CANCELLED');
@@ -618,9 +634,21 @@ export class DsBridge {
     const pending = this.pending; this.pending = undefined; pending?.(this.error('Cancelled'));
     if (pending) this.cancelPreparation();
     const generation: number = this.scope.generation;
-    this.leaveDeadline = setTimeout(() => this.finishLeave(generation, this.error('LeaveTimeout')), 20000);
-    try { this.send('sdk.leaveRoom', [], (value: object) => this.finishLeave(generation, value)); }
-    catch (error) { this.finishLeave(generation, this.error('LeaveFailed')); }
+    const attempt = this.closeCallbacks;
+    this.leaveDeadline = setTimeout(() => {
+      if (wasActive) this.reportPendingLeaveTimeout(generation, attempt);
+      else this.finishLeave(generation, attempt, this.error('LeaveTimeout'));
+    }, 20000);
+    try { this.send('sdk.leaveRoom', [], (value: object) => this.finishLeave(generation, attempt, value)); }
+    catch (error) { this.finishLeave(generation, attempt, this.error('LeaveFailed')); }
+  }
+  private reportPendingLeaveTimeout(generation: number, attempt: Callback<object>[]): void {
+    if (generation !== this.scope.generation || this.closeCallbacks !== attempt) return;
+    this.leaveDeadline = undefined;
+    const failure = this.error('LeaveTimeout', 'LeavePending');
+    this.closeResult = failure;
+    // Keep the transport's original reply handler and notify Native callers once.
+    attempt.splice(0).forEach((callback: Callback<object>) => callback(failure));
   }
   private continueAfterFailedLeave(generation: number, result: object): void {
     if (generation !== this.scope.generation) return;
@@ -637,12 +665,18 @@ export class DsBridge {
     this.closeResult = undefined;
     this.state = this.invalid ? 'blocked' : 'idle';
   }
-  private finishLeave(generation: number, value: object): void {
-    if (generation !== this.scope.generation || this.closeResult !== undefined) return;
+  private finishLeave(generation: number, attempt: Callback<object>[], value: object): void {
+    if (generation !== this.scope.generation || this.closeCallbacks !== attempt) return;
     if (this.leaveDeadline !== undefined) clearTimeout(this.leaveDeadline);
     this.leaveDeadline = undefined;
-    this.closeResult = value;
-    this.state = typeof value === 'string' && (value as string).includes('"__error"') ? 'blocked' : 'idle';
+    let retryable = false;
+    const failure = typeof value === 'string' && (value as string).includes('"__error"');
+    if (failure) {
+      try { retryable = (JSON.parse(value as string) as LifecycleErrorResult).__error.code === 'LeaveRetryable'; }
+      catch (_) {}
+    }
+    this.closeResult = retryable ? undefined : value;
+    this.state = retryable ? 'active' : failure ? 'blocked' : 'idle';
     if (this.state === 'idle' && this.identity && DsBridge.owners.get(this.identity) === this) DsBridge.owners.delete(this.identity);
     const callbacks = this.closeCallbacks; this.closeCallbacks = undefined;
     callbacks?.forEach((callback: Callback<object>) => callback(value));

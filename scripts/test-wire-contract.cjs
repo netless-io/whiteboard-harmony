@@ -34,7 +34,7 @@ function declaration(source, name) {
   const ast = ts.createSourceFile('bridge.ts', source, ts.ScriptTarget.Latest, true);
   return ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name).getText(ast);
 }
-function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false } = {}) {
+function environment({ closeError, holdJoin = false, holdClose = false, oldBridge = false, retryableClose = false, reconnectOnClose = false } = {}) {
   const wire = [], received = [], callbacks = [], timers = new Set(), roomLogs = [], closeReplies = [];
   const context = vm.createContext({ console, JSON, Promise, Date, Math, Error, Map, setTimeout(fn, delay) {
     if (!delay) { queueMicrotask(fn); return 0; }
@@ -117,7 +117,19 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
     joinRoom(options, cb) {
       received.push({ method: 'joinRoom', args: plain([options]) });
       const task = life.lifecycle.begin('room', life.currentScope(), cb);
-      task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => { closeCount++; if (holdClose) await new Promise(resolve=>closeReplies.push(resolve)); if (closeError) throw new Error(closeError); task.object.phase = 'disconnected'; } };
+      task.object = { phase: 'connected', logger: { error:message=>roomLogs.push(message) }, disconnect: async () => {
+        closeCount++;
+        if (holdClose) await new Promise(resolve=>closeReplies.push(resolve));
+        if (retryableClose && closeCount === 1) {
+          if (reconnectOnClose) {
+            task.object.phase = 'reconnecting';
+            life.lifecycle.phase(task, 'reconnecting');
+          }
+          throw new Error('queue drain timeout');
+        }
+        task.object.phase = 'disconnected';
+        if (closeError) throw new Error(closeError);
+      } };
       const complete = () => { task.settle(); life.lifecycle.activate(task, holdJoin ? JSON.stringify({ isWritable: true, observerId: 1, state: {} }) : '{}'); };
       if (holdJoin) joinReplies.push(complete); else complete();
       life.inScope(task.scope, () => scoped.registerAsyn('room', Object.fromEntries(['disconnect', 'dispatchDocsEvent', 'getPageState', 'addApp', 'getIllusionQueueLength'].map(name => [name, handler(sources.Room, name)]))));
@@ -132,6 +144,8 @@ function environment({ closeError, holdJoin = false, holdClose = false, oldBridg
     .setOnIllusionQueuePressure(event => callbacks.push(['pressure', plain(event)]))
     .setOnActionQueueError(event => callbacks.push(['queue-error', plain(event)]))
     .setOnActionFrameResult(event => callbacks.push(['queue-frame', plain(event)]))
+    .setOnNoteDrainError(event => callbacks.push(['note-drain-error', plain(event)]))
+    .setOnViewStorageDeleteError(event => callbacks.push(['view-delete-error', plain(event)]))
     .setOnSlidePageStateChanged((...args) => callbacks.push(['slide', ...args]))
     .setOnUnifiedPageStateChange(value => callbacks.push(['unified', plain(value)]));
   const sdkInterface = new SdkJsInterface(nativeCallbacks);
@@ -220,12 +234,210 @@ for(const api of ['leaveRoom','disconnect'])test(`actual JSON ${api} failure sta
  assert.equal(e.received.filter(x=>x.method==='joinRoom').length,2);assert.equal(e.closeCount,1);
  e.life.lifecycle.phase(old,'error');assert.equal(e.life.lifecycle.state,'active');e.native.destroy();return e;
 });
-test('actual JSON replacement after Native leave deadline continues; late JS close cannot poison new Room',async()=>{
- const e=environment({holdClose:true});await e.join();const joining=e.join();
- for(let i=0;i<30;i++)await Promise.resolve();assert.equal(e.closeCount,1);e.timeoutLeave();await joining;
- assert.equal(e.roomLogs.length,1);assert.equal(e.life.lifecycle.state,'active');assert.equal(e.native.state,'active');
- e.closeReplies[0]();for(let i=0;i<30;i++)await Promise.resolve();assert.equal(e.native.state,'active');assert.equal(e.life.lifecycle.state,'active');
- e.native.destroy();return e;
+if (sources.Lifecycle.includes('only its result can settle')) {
+  test('actual JSON refuses a new join after the Native deadline while the old leave is in flight', async () => {
+    const e=environment({holdClose:true,retryableClose:true});
+    await e.join();
+    const task=e.life.lifecycle.task;
+    const scope=plain(e.native.scope);
+    let disposed=0;task.disposers.push(()=>disposed++);
+    const leaving=assert.rejects(e.controller.leaveRoom(),/LeaveTimeout/);
+    for(let i=0;!e.closeReplies.length && i<30;i++)await Promise.resolve();
+    e.timeoutLeave();await leaving;
+    await assert.rejects(e.join(),/LeavePending/);
+    assert.equal(e.received.filter(entry=>entry.method==='joinRoom').length,1);
+    assert(!e.wire.some(entry=>entry.call?.method==='sdk.continueAfterLeaveFailure'));
+    assert.equal(e.closeCount,1);assert.equal(disposed,0);
+    assert.deepEqual(plain(e.native.scope),scope);assert.strictEqual(e.life.lifecycle.task,task);
+    e.closeReplies[0]();for(let i=0;i<30;i++)await Promise.resolve();
+    assert.equal(e.native.state,'active');assert.equal(e.life.lifecycle.state,'active');
+    assert.equal(disposed,0);assert.deepEqual(plain(e.native.scope),scope);
+
+    const retry=e.join();
+    for(let i=0;e.closeReplies.length<2 && i<30;i++)await Promise.resolve();
+    assert.equal(e.received.filter(entry=>entry.method==='joinRoom').length,1);
+    e.closeReplies[1]();await retry;
+    assert.equal(disposed,1);assert.equal(e.received.filter(entry=>entry.method==='joinRoom').length,2);
+    e.native.destroy();return e;
+  });
+}
+if (sources.Lifecycle.includes('only its result can settle')) {
+  for (const sameRoom of [true, false]) {
+    test(`controller keeps the old Room during a ${sameRoom ? 'same-room' : 'different-room'} WebView replacement`, async () => {
+      const old = environment({ holdClose: true, retryableClose: true });
+      const next = environment();
+      const previousOptions = { appIdentifier: 'synthetic-app', roomUuid: 'synthetic-room',
+        roomToken: 'synthetic-token', uid: randomUUID(), region: 'cn-hz' };
+      const controller = old.controller;
+      controller.configureSdk({ appIdentifier: previousOptions.appIdentifier }, () => {});
+      await controller.joinRoom(previousOptions);
+      // WebViews have separate JS transports but share the Native owner registry.
+      next.native.constructor.owners = old.native.constructor.owners;
+      next.native.constructor.replacements = old.native.constructor.replacements;
+      controller.attachWhiteboard(next.native);
+      const nextOptions = {
+        ...previousOptions,
+        roomUuid: sameRoom ? previousOptions.roomUuid : 'another-room',
+      };
+      const rejected = assert.rejects(controller.joinRoom(nextOptions), { code: 'LeavePending' });
+      for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+      assert.equal(old.closeCount, 1);
+      old.timeoutLeave();
+      await rejected;
+      assert.equal(old.native.state, 'closing');
+      assert.equal(next.native.state, 'idle');
+      await assert.rejects(controller.disconnect(), { code: 'LeavePending' });
+      assert.equal(old.closeCount, 1);
+      assert.equal(next.closeCount, 0);
+
+      old.closeReplies[0]();
+      for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+      assert.equal(old.native.state, 'active');
+      const retry = controller.joinRoom(nextOptions);
+      for (let turn = 0; turn < 30; turn++) await Promise.resolve();
+      assert.equal(old.closeCount, 2);
+      assert.equal(next.native.state, 'idle');
+      old.closeReplies[1]();
+      await retry;
+      assert.equal(old.native.state, 'idle');
+      assert.equal(next.native.state, 'active');
+      await controller.disconnect();
+      assert.equal(old.closeCount, 2);
+      assert.equal(next.closeCount, 1);
+      assert.equal(next.native.state, 'idle');
+      next.native.destroy();
+      old.native.destroy();
+      return old;
+    });
+  }
+}
+if (sources.Lifecycle.includes('function leaveFailure')) {
+  test('retryable Room leave crosses the Bridge and allows retry from the same Native owner', async () => {
+    const e = environment({ retryableClose: true });
+    await e.join();
+    const scope = plain(e.native.scope);
+    const task = e.life.lifecycle.task;
+    await assert.rejects(e.controller.disconnect(), /queue drain timeout/);
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.state, 'active');
+    assert.deepEqual(plain(e.native.scope), scope);
+    assert.equal(e.life.lifecycle.task, task);
+    await e.controller.disconnect();
+    assert.equal(e.closeCount, 2);
+    assert.equal(e.native.state, 'idle');
+    assert.equal(e.life.lifecycle.state, 'idle');
+    return e;
+  });
+}
+if (sources.Lifecycle.includes('connectionChangedOnLeave')) {
+  test('a rejection during reconnect permits leave retry through the same Native and Bridge owner', async () => {
+    const e = environment({ retryableClose: true, reconnectOnClose: true });
+    await e.join();
+    const task = e.life.lifecycle.task;
+    await assert.rejects(e.controller.disconnect(), /queue drain timeout/);
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.task, task);
+    task.object.phase = 'connected';
+    e.life.lifecycle.phase(task, 'connected');
+    await e.controller.disconnect();
+    assert.equal(e.closeCount, 2);
+    assert.equal(e.native.state, 'idle');
+    return e;
+  });
+}
+if (sources.Lifecycle.includes('only its result can settle')) {
+  test('reconnect wait deadline permits explicit leave retry without replacing the Native Room', async () => {
+    const e = environment();
+    await e.join();
+    const task = e.life.lifecycle.task;
+    const scope = plain(e.native.scope);
+    task.object.phase = 'reconnecting';
+    e.life.lifecycle.phase(task, 'reconnecting');
+    const logs = [];
+    e.nativeCallbacks.setOnLogger(event => logs.push(plain(event)));
+    const failed = assert.rejects(e.controller.disconnect(), /LeaveTimeout/);
+    for (let i=0; i<30; i++) await Promise.resolve();
+    e.timeoutLeave();
+    await failed;
+    for (let i=0; i<30; i++) await Promise.resolve();
+    assert.equal(e.closeCount, 0);
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.state, 'active');
+    assert.deepEqual(plain(e.native.scope), scope);
+    assert(logs.some(event => event.funName === 'leaveRoomFailed' && event.code === 'LeaveRetryable'));
+    task.object.phase = 'connected';
+    e.life.lifecycle.phase(task, 'connected');
+    assert.equal(e.closeCount, 0);
+    await e.controller.disconnect();
+    assert.equal(e.closeCount, 1);
+    assert.equal(e.native.state, 'idle');
+    return e;
+  });
+  test('Native deadline keeps an unresolved Bridge leave closing until the late SDK rejection', async () => {
+    const e = environment({ holdClose: true, retryableClose: true });
+    await e.join();
+    const task = e.life.lifecycle.task;
+    const logs = [];
+    e.nativeCallbacks.setOnLogger(event => logs.push(plain(event)));
+    const timedOut = assert.rejects(e.controller.disconnect(), /LeaveTimeout/);
+    for (let i = 0; !e.closeReplies.length && i < 30; i++) await Promise.resolve();
+    e.timeoutLeave();
+    await timedOut;
+    assert.equal(e.native.state, 'closing');
+    assert.equal(e.life.lifecycle.state, 'closing');
+    assert(logs.some(event => event.funName === 'leaveRoomFailed' && event.code === 'LeaveTimeout'));
+    await assert.rejects(e.controller.disconnect(), /LeaveTimeout/);
+    assert.equal(e.closeCount, 1);
+    e.closeReplies[0]();
+    for (let i=0; i<30; i++) await Promise.resolve();
+    assert.equal(e.native.state, 'active');
+    assert.equal(e.life.lifecycle.state, 'active');
+    assert.equal(e.life.lifecycle.task, task);
+    assert(logs.some(event => event.funName === 'leaveRoomFailed' && event.code === 'LeaveRetryable'));
+    const retry = e.controller.disconnect();
+    for (let i = 0; e.closeReplies.length < 2 && i < 30; i++) await Promise.resolve();
+    e.closeReplies[1]();
+    await retry;
+    assert.equal(e.closeCount, 2);
+    assert.equal(e.native.state, 'idle');
+    return e;
+  });
+  test('a late SDK leave success settles both owners without a second Native completion', async () => {
+    const e = environment({ holdClose: true });
+    await e.join();
+    let completions = 0;
+    e.native.leaveRoom(() => { completions++; });
+    for (let i = 0; !e.closeReplies.length && i < 30; i++) await Promise.resolve();
+    e.timeoutLeave();
+    assert.equal(completions, 1);
+    assert.equal(e.native.state, 'closing');
+    assert.equal(e.life.lifecycle.state, 'closing');
+    e.closeReplies[0]();
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+    assert.equal(e.native.state, 'idle');
+    assert.equal(e.life.lifecycle.state, 'idle');
+    assert.equal(completions, 1);
+    assert.equal(e.closeCount, 1);
+    return e;
+  });
+}
+test('Appliance error callbacks cross the scoped Native wire during leave', async () => {
+  const e = environment({ holdClose: true });
+  await e.join();
+  const scope = plain(e.native.scope), closing = e.controller.disconnect();
+  for (let i = 0; i < 30 && !e.closeReplies.length; i++) await Promise.resolve();
+  const drain = {reason: 'disconnect', kind: 'timeout', stage: 'sdk', failureReasons: ['drain timed out']};
+  const deletion = {viewId: 'app-1', stage: 'sdk', reason: 'not-connected', delivery: 'not-sent'};
+  e.scoped.scopedCall({...scope, generation: 0})('room.fireNoteDrainError', JSON.stringify(drain));
+  e.scoped.scopedCall({...scope, documentId: 'stale'})('room.fireViewStorageDeleteError', JSON.stringify(deletion));
+  const emit = e.scoped.scopedCall(scope);
+  emit('room.fireNoteDrainError', JSON.stringify(drain));
+  emit('room.fireViewStorageDeleteError', JSON.stringify(deletion));
+  e.closeReplies[0]();
+  await closing;
+  emit('room.fireNoteDrainError', JSON.stringify(drain));
+  assert.deepEqual(e.callbacks, [['note-drain-error', drain], ['view-delete-error', deletion]]);
+  return e;
 });
 test('initialization callback preserves real JSON, source clocks and App identity and rejects stale scopes', async () => {
   const e = environment(); await e.join();
@@ -820,19 +1032,25 @@ test('Slide recovery ends on room leave without waiting for JS and ignores late 
   e.native.destroy(); return e;
 });
 
-test('Slide recovery is retired before close timeout replacement and new room recovery works', async () => {
+test('Slide recovery closes locally while a timed-out leave retains the old Room', async () => {
   const e = environment({ holdClose: true }); await e.join();
   const old = installPendingSlideRecovery(e);
   const pending = e.controller.recoverSlideSync('app', 'slide');
   const cancelled = assert.rejects(pending, error => error.code === 'SLIDE_SYNC_RECOVERY_CANCELLED');
   await flushRecovery();
   const joining = e.join({ uid: 'replacement-reader' });
+  const failed = sources.Lifecycle.includes('only its result can settle') ? assert.rejects(joining, /LeavePending/) : undefined;
   await flushRecovery();
   assert.equal(e.closeCount, 1);
   await cancelled;
-  e.timeoutLeave(); await joining;
+  e.timeoutLeave();
+  if (failed) {
+    await failed;
+    assert.equal(e.received.filter(entry => entry.method === 'joinRoom').length, 1);
+  } else await joining;
   old.finish(); e.closeReplies[0](); await flushRecovery();
   assert.equal(e.native.slideSyncRecoveries.size, 0);
+  if (failed) await e.join({ uid: 'replacement-reader' });
   const current = installPendingSlideRecovery(e, 'replacement-app', 'replacement-slide');
   const retry = e.controller.recoverSlideSync('replacement-app', 'replacement-slide');
   await flushRecovery(); current.finish(); await retry;

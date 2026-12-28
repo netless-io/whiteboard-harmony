@@ -25,6 +25,17 @@ function environment(logError=()=>{}){
 }
 const params=()=>({uuid:'room',roomToken:'mock',uid:'uid',timeout:100,windowParams:{fullscreen:false}});
 const tests=[];const test=(name,fn)=>tests.push({name,fn});
+test('retryable leave keeps the active owner and ignores duplicate replies from the previous attempt',async()=>{
+ const e=environment(),b=e.host();b.initializeRoom({appIdentifier:'app'},params(),()=>{});await e.advance(0);
+ const generation=b.scope.generation;
+ b.leaveError='{"__error":{"code":"LeaveRetryable","message":"queue timed out"}}';
+ let failures=0;b.leaveRoom(value=>{assert.equal(JSON.parse(value).__error.code,'LeaveRetryable');failures++;});
+ await e.advance(0);assert.equal(failures,1);assert.equal(b.state,'active');assert.equal(b.scope.generation,generation);
+ const oldReply=b.completeLeave;b.holdLeave=true;let successes=0;
+ b.leaveRoom(value=>{assert.equal(value,'{}');successes++;});await e.advance(0);
+ oldReply('{}');assert.equal(successes,0);
+ b.completeLeave('{}');assert.equal(successes,1);assert.equal(b.leaves,2);assert.equal(b.state,'idle');b.destroy();
+});
 test('active and idle page changes recover on explicit join, with old replies fenced',async()=>{
  for(const idle of [false,true]){
   const e=environment(),b=e.host();let loads=0;b.setDocumentRecovery(()=>loads++);
@@ -60,17 +71,40 @@ for(const crossHost of [false,true])test(`failed old leave permits ${crossHost?'
  assert.equal(e.joins.length,2);assert.equal(b.state,'active');assert.equal(a.recoveries,1);assert.equal(a.recoveredGeneration,generation);
  a.completeLeave('{"__error":{"message":"late failure"}}');assert.equal(b.state,'active');assert.equal(b.constructor.owners.get(b.identity),b);b.destroy();a.destroy();
 });
-for(const timeout of [false,true])test(`explicit ${timeout?'timeout':'failure'} remains observable; next join recovers cached result`,async()=>{
+for(const timeout of [false,true])test(`explicit ${timeout?'pending leave':'terminal failure'} remains observable to a new join`,async()=>{
  const e=environment(),b=e.host(),replies=[];b.initializeRoom({appIdentifier:'app'},params(),()=>{});await e.advance(0);
  b.holdLeave=timeout;b.leaveError='{"__error":{"message":"synthetic leave failure"}}';b.leaveRoom(v=>replies.push(v));await e.advance(0);
  if(timeout)await e.advance(20001);assert.equal(replies.length,1);assert.match(replies[0],timeout?/LeaveTimeout/:/synthetic leave failure/);
- b.holdLeave=false;b.initializeRoom({appIdentifier:'app'},{...params(),uuid:'another-room',uid:'another-uid'},v=>assert.equal(v,'{}'));await e.advance(0);
- assert.equal(e.joins.length,2);assert.equal(b.state,'active');assert.equal(b.recoveries,1);assert.equal(b.constructor.owners.size,1);b.destroy();
+ let result;
+ b.initializeRoom({appIdentifier:'app'},{...params(),uuid:'another-room',uid:'another-uid'},v=>result=v);await e.advance(0);
+ if(timeout){
+  assert.equal(JSON.parse(result).__error.code,'LeavePending');
+  assert.equal(e.joins.length,1);assert.equal(b.state,'closing');assert.equal(b.recoveries||0,0);
+  b.completeLeave('{"__error":{"code":"LeaveRetryable","message":"late SDK refusal"}}');
+  assert.equal(b.state,'active');
+ }else{
+  assert.equal(result,'{}');assert.equal(e.joins.length,2);assert.equal(b.state,'active');assert.equal(b.recoveries,1);
+ }
+ assert.equal(b.constructor.owners.size,1);b.destroy();
 });
 test('synchronous leave transport exception cannot block replacement',async()=>{
  const e=environment(),b=e.host();b.initializeRoom({appIdentifier:'app'},params(),()=>{});await e.advance(0);b.throwLeave=true;
  b.initializeRoom({appIdentifier:'app'},params(),v=>assert.equal(v,'{}'));await e.advance(0);assert.equal(e.joins.length,2);assert.equal(b.state,'active');b.destroy();
 });
+for (const code of ['LeavePending','LeaveRetryable']) {
+ test(`cross-host replacement preserves an owner returning ${code}`,async()=>{
+  const e=environment(),old=e.host(),fresh=e.host();
+  old.initializeRoom({appIdentifier:'app'},params(),()=>{});await e.advance(0);
+  const generation=old.scope.generation;
+  old.leaveError=JSON.stringify({__error:{code,message:'original Room retained'}});
+  let result;
+  fresh.initializeRoom({appIdentifier:'app'},params(),value=>result=value);await e.advance(0);
+  assert.equal(JSON.parse(result).__error.code,code);
+  assert.equal(e.joins.length,1);assert.equal(old.scope.generation,generation);
+  assert.equal(old.recoveries||0,0);assert.equal(old.constructor.owners.get(old.identity),old);
+  fresh.destroy();old.destroy();
+ });
+}
 test('snapshots SDK, identity and nested Room payload before queue',async()=>{
  const e=environment(),b=e.host();const sdk={appIdentifier:'app',nested:{enabled:true}},p=params();
  b.initializeRoom(sdk,p,()=>{});sdk.appIdentifier='mutated';sdk.nested.enabled=false;p.uuid='mutated';p.uid='mutated';p.windowParams.fullscreen=true;
